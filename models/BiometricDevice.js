@@ -32,6 +32,7 @@ const biometricDeviceSchema = new mongoose.Schema(
         allowedIps: { type: [String], default: undefined },
         lastSeenAt: { type: Date },   // last handshake/poll
         lastPunchAt: { type: Date },  // last attendance log received
+        lastSyncCmdAt: { type: Date }, // last time we told the device to upload its ATTLOG
     },
     { timestamps: true }
 );

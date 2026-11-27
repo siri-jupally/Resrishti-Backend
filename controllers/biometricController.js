@@ -188,17 +188,42 @@ const cdataHandshake = async (req, res) => {
     res.status(200).type("text/plain").send(
         `GET OPTION FROM: ${sn}\r\n` +
         `Stamp=0\r\nOpStamp=0\r\nErrorDelay=30\r\nDelay=30\r\n` +
-        `TransTimes=00:00;14:05\r\nTransInterval=1\r\nTransFlag=1111000000\r\n` +
+        // TransFlag is a per-data-type upload mask; the earlier 1111000000 left
+        // attendance upload off on this firmware, so the device registered but
+        // never pushed a punch. 1111111111 enables every stream (ATTLOG first).
+        `TransTimes=00:00;23:59\r\nTransInterval=1\r\nTransFlag=1111111111\r\n` +
         `TimeZone=5.5\r\nRealtime=1\r\nEncrypt=0\r\n`
     );
 };
 
-// GET /iclock/getrequest — device polls for commands; we issue none.
+/*
+  GET /iclock/getrequest — the device polls this for server commands.
+
+  Older iClock Proxy firmware (pushver 2.x, e.g. the eSSL X990) does not
+  reliably push attendance in real time, so on a throttled cadence we hand it an
+  explicit "upload your attendance logs" command. The device then POSTs its
+  ATTLOG to /iclock/cdata (idempotent on our side — a re-sent punch collapses
+  onto the same row) and reports completion on /iclock/devicecmd (acknowledged).
+  This both delivers live punches and recovers any the device buffered while it
+  couldn't reach us. Command wire format: `C:<id>:<CMD>\n`.
+*/
+const SYNC_CMD_INTERVAL_MS = 15000; // nudge an upload at most this often per device
 const getrequest = async (req, res) => {
     const sn = req.query.SN || req.query.sn;
     const device = await authDevice(sn, clientIp(req));
-    if (device) await BiometricDevice.updateOne({ _id: device._id }, { $set: { lastSeenAt: new Date() } });
-    res.status(200).type("text/plain").send("OK");
+    if (!device) return res.status(200).type("text/plain").send("OK");
+
+    const now = Date.now();
+    const lastCmd = device.lastSyncCmdAt ? new Date(device.lastSyncCmdAt).getTime() : 0;
+    const due = now - lastCmd > SYNC_CMD_INTERVAL_MS;
+
+    await BiometricDevice.updateOne(
+        { _id: device._id },
+        { $set: { lastSeenAt: new Date(), ...(due ? { lastSyncCmdAt: new Date() } : {}) } }
+    );
+
+    if (due) return res.status(200).type("text/plain").send(`C:${now}:DATA QUERY ATTLOG\n`);
+    return res.status(200).type("text/plain").send("OK");
 };
 
 // POST /iclock/cdata — punch logs (and other tables we just acknowledge).
