@@ -11,7 +11,8 @@ const Task = require("../models/Task");
 const PayrollProfile = require("../models/PayrollProfile");
 const PayrollLine = require("../models/PayrollLine");
 const ManagerAttendance = require("../models/ManagerAttendance");
-const { carryAttendanceEmployeeToManager } = require("../utils/promotionCarry");
+const ManagerCorrectionRequest = require("../models/ManagerCorrectionRequest");
+const { carryAttendanceEmployeeToManager, carryCorrectionsEmployeeToManager } = require("../utils/promotionCarry");
 const { sendPush, notifyIfEnabled } = require("../utils/push");
 const { applyJobRole } = require("./workAccessController");
 const { lockBlocksRange } = require("../utils/attendanceLock");
@@ -782,6 +783,11 @@ const promoteEmployeeToManager = async (req, res) => {
             // "absent" despite a full record (the rows are never lost, just
             // detached from the active identity). Idempotent + non-destructive.
             await carryAttendanceEmployeeToManager(employee._id, manager._id);
+            // Carry their attendance-correction requests too (after attendance,
+            // so the ManagerAttendance rows exist to re-link against). Otherwise
+            // the correction history disappears from the manager view and any
+            // still-pending request can never be reviewed.
+            await carryCorrectionsEmployeeToManager(employee._id, manager._id);
 
             // 2. Archive the original employee record — history kept, login closed.
             employee.archived = true;
@@ -795,6 +801,7 @@ const promoteEmployeeToManager = async (req, res) => {
             await Manager.deleteOne({ _id: manager._id });
             await PayrollProfile.deleteOne({ personType: "Manager", personId: manager._id });
             await ManagerAttendance.deleteMany({ manager: manager._id });
+            await ManagerCorrectionRequest.deleteMany({ manager: manager._id, carriedFrom: { $ne: null } });
             throw inner;
         }
 
