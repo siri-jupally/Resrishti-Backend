@@ -222,7 +222,18 @@ const getrequest = async (req, res) => {
         { $set: { lastSeenAt: new Date(), ...(due ? { lastSyncCmdAt: new Date() } : {}) } }
     );
 
-    if (due) return res.status(200).type("text/plain").send(`C:${now}:DATA QUERY ATTLOG\n`);
+    if (due) {
+        // Pull only TODAY's logs. Querying the device's entire history every
+        // cycle re-floods old punches and is needless load; real-time push
+        // (Realtime=1) carries new punches, and this bounded query is the
+        // backstop that also lets us clean up past test data without it
+        // being re-sent. Date is the device's IST calendar day.
+        const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        return res
+            .status(200)
+            .type("text/plain")
+            .send(`C:${now}:DATA QUERY ATTLOG StartTime=${day} 00:00:00\tEndTime=${day} 23:59:59\n`);
+    }
     return res.status(200).type("text/plain").send("OK");
 };
 
