@@ -50,6 +50,9 @@ const factory = (roleAuth, opts = {}) => {
     // wrong MIME) into readable 400s. Accepts `photos[]` — one or many — plus
     // the legacy single `photo` field from older installed app builds.
     r.patch("/:id/status", roleAuth, ctrl.uploadEvidence, ctrl.updatePickupStatus);
+    // Set / correct the collection vehicle number (JSON, no multipart, no status
+    // change). The agent can tag it from any stage; shown across the whole run.
+    r.patch("/:id/vehicle", roleAuth, ctrl.setVehicleNumber);
     // Live tracking (JSON, no multipart): start/switch, append a GPS point, stop.
     // Only the assigned supervisor, only while the pickup is active.
     r.put("/:id/tracking", roleAuth, ctrl.setTracking);

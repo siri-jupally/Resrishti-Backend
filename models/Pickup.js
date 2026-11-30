@@ -320,6 +320,14 @@ const pickupSchema = new mongoose.Schema(
             _id: false,
         },
 
+        // Collection vehicle number, entered by the agent during the run. Shown
+        // compactly across every stage (guided field app + supervisor panel) so
+        // the office can tie photos/weights to the vehicle that did the pickup.
+        // Free text — plate formats vary by state — normalized (trim, uppercase,
+        // single spaces, capped) in the controller. Optional: older pickups and
+        // ones the agent never tags simply have none.
+        vehicleNumber: { type: String, trim: true },
+
         // One entry per status change — photo, GPS, who, when.
         evidence: [evidenceSchema],
 

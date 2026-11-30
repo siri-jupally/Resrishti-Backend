@@ -604,6 +604,15 @@ const updatePickupStatus = async (req, res) => {
             evidenceEntry.notes = req.body.notes;
         }
 
+        // Vehicle number can ride along on any status advance (the guided run
+        // carries it on the stage CTA). Additive only: a non-empty value updates
+        // it, an absent/blank one leaves whatever was set via /:id/vehicle. The
+        // dedicated endpoint is still what the chips use for an immediate save.
+        if (req.body.vehicleNumber != null) {
+            const vn = normalizeVehicleNumber(req.body.vehicleNumber);
+            if (vn) pickup.vehicleNumber = vn;
+        }
+
         // Live tracking goes dark the moment the pickup leaves the active window
         // (weighed / failed / no-show / postponed). Stamping endedAt here is what
         // makes the client-facing tracking endpoints stop serving the link/trail
@@ -1409,10 +1418,51 @@ const closeRun = async (req, res) => {
     }
 };
 
+// PATCH /api/{role}/my-pickups/:id/vehicle   (JSON)
+//
+// Set / correct the collection vehicle number WITHOUT advancing the pickup —
+// the agent can tag it from any stage (and from either the guided run or the
+// supervisor panel) and it stays visible for the rest of the run. Same
+// supervisor-ownership guard as a status change; last non-empty value wins, an
+// empty value clears it. Normalized here (trim, uppercase, single spaces, cap)
+// so the UIs don't have to.
+const normalizeVehicleNumber = (raw) =>
+    String(raw == null ? "" : raw).trim().toUpperCase().replace(/\s+/g, " ").slice(0, 20);
+
+const setVehicleNumber = async (req, res) => {
+    try {
+        const me = getCurrentUser(req);
+        if (!me) return res.status(401).json({ message: "Not authorized" });
+
+        const canSup = await assertCanSupervise(me);
+        if (!canSup) {
+            return res.status(403).json({ message: "You do not have supervisor permission" });
+        }
+
+        const pickup = await Pickup.findById(req.params.id);
+        if (!pickup) return res.status(404).json({ message: "Pickup not found" });
+
+        const assignedId = pickup.supervisor && pickup.supervisor.userId;
+        if (!assignedId || assignedId.toString() !== me.userId.toString()) {
+            return res.status(403).json({ message: "You are not the assigned supervisor for this pickup" });
+        }
+
+        const vn = normalizeVehicleNumber(req.body.vehicleNumber);
+        pickup.vehicleNumber = vn || undefined;
+        await pickup.save();
+
+        return res.json({ vehicleNumber: pickup.vehicleNumber || "" });
+    } catch (err) {
+        console.error("setVehicleNumber error:", err);
+        return res.status(500).json({ message: "Failed to save the vehicle number" });
+    }
+};
+
 module.exports = {
     listMyPickups,
     listWasteCategories,
     updatePickupStatus,
+    setVehicleNumber,
     recordWasteData,
     listClientsForPickup,
     listClientSitesForPickup,
