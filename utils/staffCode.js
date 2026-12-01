@@ -16,8 +16,8 @@
 */
 const Counter = require("../models/Counter");
 
-const PREFIX = "RES";
-const PAD = 4; // RES-0001 .. RES-9999, then naturally widens to RES-10000
+const PREFIX = "GEIF";
+const PAD = 3; // GEIF-001 .. GEIF-999, then naturally widens to GEIF-1000
 
 // The single shared sequence key in the generic Counter collection. Staff
 // numbers must be unique across Employees AND Managers, so both draw from this

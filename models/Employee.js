@@ -21,7 +21,7 @@ const bcrypt = require("bcryptjs");
 const employeeSchema = new mongoose.Schema(
   {
     name: { type: String },
-    // Human-readable staff code, e.g. 7 -> shown as "RES-0007" (see
+    // Human-readable staff code, e.g. 12 -> shown as "GEIF-012" (see
     // utils/staffCode.js). The NUMBER is immutable once assigned and is ALSO the
     // User ID enrolled on the biometric attendance device, so it must stay
     // unique across Employees AND Managers — both draw from one shared sequence

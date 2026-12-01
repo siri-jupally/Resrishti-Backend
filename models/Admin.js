@@ -16,6 +16,13 @@ const adminSchema = new mongoose.Schema({
         type: String,
         required: true
     },
+    // Human-readable staff code (same shared number space as Employee/Manager,
+    // formatted by utils/staffCode). Admins are normally OFF the staff roster
+    // and NOT enrolled on the biometric device, so this is just an HR code when
+    // an admin is also listed in the allocation register. Sparse+unique: most
+    // admins have none.
+    empNo: { type: Number, unique: true, sparse: true, index: true },
+
     // See models/Employee.js — rejects JWTs older than the last password change
     // so a reset ends every other session.
     passwordChangedAt: { type: Date },
