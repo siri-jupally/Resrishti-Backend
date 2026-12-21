@@ -21,6 +21,11 @@ jest.mock("../utils/s3", () => ({
     getS3Client: jest.fn(),
 }));
 jest.mock("../socketHandler", () => ({ getIo: () => ({ to: () => ({ emit: () => {} }) }) }));
+// @react-pdf/renderer ships ESM that jest can't parse; the real Node server
+// renders fine. Mock the util so the PDF-export WIRING is still tested here.
+jest.mock("../utils/trailReportPdf", () => ({
+    renderTrailReportPdf: jest.fn().mockResolvedValue(Buffer.from("%PDF-1.4 mock trail report")),
+}));
 
 const Pickup = require("../models/Pickup");
 const Client = require("../models/Client");
@@ -31,6 +36,7 @@ const Manager = require("../models/Manager");
 const supervisor = require("../controllers/supervisorPickupController");
 const trip = require("../controllers/tripTrackController");
 const clientPickups = require("../controllers/clientPortalPickupController");
+const adminPickups = require("../controllers/adminPickupController");
 
 let mongod;
 
@@ -38,8 +44,12 @@ function mockRes() {
     const res = {
         statusCode: 200,
         body: null,
+        headers: {},
         status(code) { res.statusCode = code; return res; },
         json(data) { res.body = data; return res; },
+        send(data) { res.body = data; return res; },
+        end(data) { res.body = data; return res; },
+        setHeader(k, v) { res.headers[String(k).toLowerCase()] = v; return res; },
     };
     return res;
 }
@@ -59,6 +69,7 @@ afterAll(async () => {
 
 let client;
 let sup;
+let admin;
 
 beforeEach(async () => {
     process.env.WEBLINK_TRACKING_ENABLED = "true";
@@ -70,6 +81,7 @@ beforeEach(async () => {
         name: "Acme", contactName: "Ann", contactEmail: "ann@acme.com",
         contactPhone: "1", status: "active", isOnboardingComplete: true,
     });
+    admin = await Admin.create({ email: "a@test.com", password: "secret123", canCoordinate: true });
     const mgr = await Manager.create({ name: "M", email: "m@test.com", password: "secret123" });
     sup = await Employee.create({
         name: "Sup", email: "s@test.com", password: "secret123", manager: mgr._id, canSupervise: true,
@@ -217,5 +229,78 @@ describe("client live view + end of trip", () => {
         const saved = await Pickup.findById(pickup._id);
         expect(saved.tracking.endedAt).toBeTruthy();
         expect(Pickup.isTrackingLive(saved)).toBe(false);
+    });
+});
+
+describe("history export (admin)", () => {
+    // Seed two points directly (bypasses the ingest min-gap timing).
+    async function withTrail(status = "en-route") {
+        const { pickup } = await issue({ status });
+        await Pickup.updateOne({ _id: pickup._id }, {
+            $set: {
+                "tracking.trail": [
+                    { lat: 17.44, lng: 78.39, acc: 20, at: new Date(Date.now() - 120000) },
+                    { lat: 17.45, lng: 78.40, acc: 18, at: new Date() },
+                ],
+            },
+        });
+        return pickup;
+    }
+    const adminReq = (id, query) => mockReq({ admin, params: { id: String(id) }, query });
+
+    test("CSV export", async () => {
+        const pickup = await withTrail();
+        const res = mockRes();
+        await adminPickups.exportTrail(adminReq(pickup._id, { format: "csv" }), res);
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toMatch(/csv/);
+        expect(res.body).toMatch(/latitude,longitude/);
+        expect(res.body).toMatch(/17\.44/);
+    });
+
+    test("GPX export", async () => {
+        const pickup = await withTrail();
+        const res = mockRes();
+        await adminPickups.exportTrail(adminReq(pickup._id, { format: "gpx" }), res);
+        expect(res.headers["content-type"]).toMatch(/gpx/);
+        expect(res.body).toContain("<gpx");
+        expect(res.body).toContain('trkpt lat="17.44"');
+    });
+
+    test("PDF export returns a PDF buffer", async () => {
+        const pickup = await withTrail();
+        const res = mockRes();
+        await adminPickups.exportTrail(adminReq(pickup._id, { format: "pdf" }), res);
+        expect(res.headers["content-type"]).toBe("application/pdf");
+        expect(Buffer.isBuffer(res.body)).toBe(true);
+        expect(res.body.slice(0, 5).toString()).toBe("%PDF-");
+    });
+
+    test("CSV with no points is a 404", async () => {
+        const { pickup } = await issue();
+        const res = mockRes();
+        await adminPickups.exportTrail(adminReq(pickup._id, { format: "csv" }), res);
+        expect(res.statusCode).toBe(404);
+    });
+});
+
+describe("live fleet (admin)", () => {
+    test("lists only pickups currently sharing live", async () => {
+        const live = await issue(); // active weblink
+        await trip.ping(mockReq({ params: { token: live.raw }, body: { lat: 17.44, lng: 78.39 } }), mockRes());
+        // A second pickup with tracking stopped — must NOT appear.
+        const ended = await issue();
+        await trip.stopShare(mockReq({ params: { token: ended.raw } }), mockRes());
+
+        const res = mockRes();
+        await adminPickups.getLiveFleet(mockReq({ admin }), res);
+        expect(res.statusCode).toBe(200);
+        const ids = res.body.fleet.map((f) => String(f.pickupId));
+        expect(ids).toContain(String(live.pickup._id));
+        expect(ids).not.toContain(String(ended.pickup._id));
+        const row = res.body.fleet.find((f) => String(f.pickupId) === String(live.pickup._id));
+        expect(row.mode).toBe("weblink");
+        expect(row.last).toBeTruthy();
+        expect(row.last.lat).toBe(17.44);
     });
 });

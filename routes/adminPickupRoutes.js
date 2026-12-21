@@ -22,6 +22,8 @@ const {
     reschedulePickup,
     correctWasteData,
     getSupervisorPool,
+    getLiveFleet,
+    exportTrail,
 } = require("../controllers/adminPickupController");
 
 // Supervisor pool — declared BEFORE the /:id routes so Express doesn't
@@ -30,9 +32,14 @@ const {
 // dedicated mount line in server.js, but exposing it here too means a
 // client only needs to know the /pickups base path.
 router.get("/supervisor-pool", protectTriage, getSupervisorPool);
+// Live fleet — every pickup currently sharing live location. Literal segment,
+// declared before /:id so it isn't captured as a pickup id.
+router.get("/live-fleet", protectTriage, getLiveFleet);
 
 router.get("/", protectTriage, listPickups);
 router.get("/:id", protectTriage, getPickup);
+// Download a pickup's tracking trail (location/date/time/route) as csv|gpx|pdf.
+router.get("/:id/trail/export", protectTriage, exportTrail);
 
 router.patch("/:id/accept", protectTriage, acceptPickup);
 router.patch("/:id/reject", protectTriage, rejectPickup);

@@ -1528,8 +1528,110 @@ const deletePickup = async (req, res) => {
     }
 };
 
+// GET /api/admin/pickups/live-fleet
+// Every pickup whose live tracking is currently active (any mode), with its
+// latest point — powers the office "live fleet" map.
+const getLiveFleet = async (req, res) => {
+    if (!canTriage(req)) return res.status(403).json({ message: "Not authorized" });
+    const Pickup = require("../models/Pickup");
+    try {
+        const candidates = await Pickup.find({
+            "tracking.mode": { $exists: true, $ne: null },
+            "tracking.endedAt": null,
+        })
+            .select("pickupID status clientNameSnapshot siteNameSnapshot vehicleNumber driver supervisor tracking")
+            .lean();
+
+        const fleet = candidates
+            .filter((p) => Pickup.isTrackingLive(p))
+            .map((p) => {
+                const trail = (p.tracking && p.tracking.trail) || [];
+                const last = trail.length ? trail[trail.length - 1] : null;
+                return {
+                    pickupId: p._id,
+                    pickupID: p.pickupID,
+                    status: p.status,
+                    client: p.clientNameSnapshot,
+                    site: p.siteNameSnapshot,
+                    vehicleNumber: p.vehicleNumber || null,
+                    driver: p.driver || null,
+                    agent: (p.supervisor && p.supervisor.name) || null,
+                    mode: p.tracking.mode,
+                    points: trail.length,
+                    last: last ? { lat: last.lat, lng: last.lng, acc: last.acc, at: last.at } : null,
+                    startedAt: p.tracking.startedAt || null,
+                };
+            });
+        return res.json({ count: fleet.length, fleet });
+    } catch (err) {
+        console.error("getLiveFleet error:", err);
+        return res.status(500).json({ message: err.message });
+    }
+};
+
+// GET /api/admin/pickups/:id/trail/export?format=csv|gpx|pdf
+// Download a pickup's recorded tracking trail (location / date / time / route).
+// Works for any mode that stored points (gps / weblink).
+const exportTrail = async (req, res) => {
+    if (!canTriage(req)) return res.status(403).json({ message: "Not authorized" });
+    const Pickup = require("../models/Pickup");
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ message: "Invalid pickup id" });
+        }
+        const pickup = await Pickup.findById(req.params.id);
+        if (!pickup) return res.status(404).json({ message: "Pickup not found" });
+
+        const points = (pickup.tracking && Array.isArray(pickup.tracking.trail) ? pickup.tracking.trail : [])
+            .map((p) => ({ lat: p.lat, lng: p.lng, acc: p.acc, at: p.at }));
+        const format = String(req.query.format || "csv").toLowerCase();
+        const base = `trail-${pickup.pickupID || pickup._id}`;
+
+        if (format === "pdf") {
+            const { renderTrailReportPdf } = require("../utils/trailReportPdf");
+            const buf = await renderTrailReportPdf(pickup.toObject ? pickup.toObject() : pickup, points);
+            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Disposition", `attachment; filename="${base}.pdf"`);
+            return res.end(buf);
+        }
+
+        if (points.length === 0) {
+            return res.status(404).json({ message: "No tracking data was recorded for this pickup." });
+        }
+
+        if (format === "gpx") {
+            const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+            const trkpts = points
+                .map((p) => `   <trkpt lat="${p.lat}" lon="${p.lng}"><time>${new Date(p.at).toISOString()}</time></trkpt>`)
+                .join("\n");
+            const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="ReSrishti" xmlns="http://www.topografix.com/GPX/1/1">
+ <trk><name>${esc(pickup.pickupID || "pickup")}</name><trkseg>
+${trkpts}
+ </trkseg></trk>
+</gpx>`;
+            res.setHeader("Content-Type", "application/gpx+xml");
+            res.setHeader("Content-Disposition", `attachment; filename="${base}.gpx"`);
+            return res.send(gpx);
+        }
+
+        // default: CSV
+        const rows = [["index", "timestamp_iso", "latitude", "longitude", "accuracy_m"]];
+        points.forEach((p, i) =>
+            rows.push([i + 1, new Date(p.at).toISOString(), p.lat, p.lng, p.acc != null ? Math.round(p.acc) : ""]));
+        res.setHeader("Content-Type", "text/csv");
+        res.setHeader("Content-Disposition", `attachment; filename="${base}.csv"`);
+        return res.send(rows.map((r) => r.join(",")).join("\n"));
+    } catch (err) {
+        console.error("exportTrail error:", err);
+        return res.status(500).json({ message: err.message });
+    }
+};
+
 module.exports = {
     listPickups,
+    getLiveFleet,
+    exportTrail,
     deletePickup,
     reschedulePickup,
     correctWasteData,
