@@ -1269,6 +1269,80 @@ const stopTracking = async (req, res) => {
     }
 };
 
+// Feature flag: no web-link can be minted unless this is explicitly on, so the
+// whole driver-link path is dormant in prod until deliberately enabled.
+const weblinkTrackingEnabled = () =>
+    String(process.env.WEBLINK_TRACKING_ENABLED || "").toLowerCase() === "true";
+
+// Statuses where a run is over (or not yet live) — no point issuing a link.
+const TRACK_LINK_BLOCKED_STATUSES = [
+    "requested", "accepted", "rejected", "processed", "cert-draft",
+    "cert-issued", "cert-sent", "closed", "cancelled", "failed", "no-show",
+];
+
+// POST /api/{role}/my-pickups/:id/track-link   { driverName?, driverPhone? }
+//
+// Generate (or re-issue) a NO-LOGIN web link the agent shares with a freelance
+// DRIVER so the driver's own phone streams live location — no app, no account.
+// We mint a one-time URL secret, store only its SHA-256 hash on the pickup, set
+// tracking.mode = 'weblink', and return the full link for the agent to share
+// from their own device (native share sheet / WhatsApp). The raw secret never
+// touches the DB. Gated behind WEBLINK_TRACKING_ENABLED (default off).
+const issueTrackLink = async (req, res) => {
+    try {
+        if (!weblinkTrackingEnabled()) {
+            return res.status(403).json({ message: "Live web-link tracking is not enabled." });
+        }
+        const got = await resolveOwnedPickup(req, res);
+        if (!got) return;
+        const { me, pickup } = got;
+
+        if (TRACK_LINK_BLOCKED_STATUSES.includes(pickup.status)) {
+            return res.status(409).json({
+                message: `A tracking link can't be issued for this pickup (status: '${pickup.status}').`,
+            });
+        }
+
+        const crypto = require("crypto");
+        const raw = crypto.randomBytes(24).toString("base64url");
+        const ttlHours = Number(process.env.WEBLINK_TRACKING_TTL_HOURS) || 24;
+        const by = { userType: me.userType, userId: me.userId, name: me.name };
+
+        // Capture / update the freelance driver's details (optional).
+        const driverName = String(req.body.driverName || "").trim();
+        const driverPhone = String(req.body.driverPhone || "").trim();
+        if (driverName || driverPhone) {
+            pickup.driver = {
+                name: driverName || (pickup.driver && pickup.driver.name) || undefined,
+                phone: driverPhone || (pickup.driver && pickup.driver.phone) || undefined,
+            };
+        }
+
+        pickup.tracking = {
+            mode: "weblink",
+            token: Pickup.hashTrackToken(raw),
+            tokenExpiresAt: new Date(Date.now() + ttlHours * 3600 * 1000),
+            startedAt: new Date(),
+            endedAt: undefined,
+            by,
+            trail: [],
+        };
+        await pickup.save();
+        emitTracking(pickup);
+
+        const base = String(process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || "").replace(/\/+$/, "");
+        return res.json({
+            url: `${base}/t/${raw}`,
+            driver: pickup.driver || null,
+            expiresAt: pickup.tracking.tokenExpiresAt,
+            enabled: true,
+        });
+    } catch (err) {
+        console.error("issueTrackLink error:", err);
+        return res.status(500).json({ message: err.message });
+    }
+};
+
 // ==================== PICKUP CLOSURE (v2) ====================
 //
 // POST /api/{role}/my-pickups/:id/close   { lineItems?, isPartial?, partialReason? }
@@ -1470,6 +1544,7 @@ module.exports = {
     setTracking,
     pingTracking,
     stopTracking,
+    issueTrackLink,
     closeRun,
     // Prefer `uploadEvidence` in routes — it turns multer failures into clear
     // 400s. `upload` stays exported for anything that wants the raw middleware.

@@ -58,6 +58,9 @@ const factory = (roleAuth, opts = {}) => {
     r.put("/:id/tracking", roleAuth, ctrl.setTracking);
     r.post("/:id/tracking/ping", roleAuth, ctrl.pingTracking);
     r.delete("/:id/tracking", roleAuth, ctrl.stopTracking);
+    // Generate a no-login web link to share with a freelance driver (their phone
+    // streams location via the public token-gated /api/track endpoints).
+    r.post("/:id/track-link", roleAuth, ctrl.issueTrackLink);
     // Waste-data submission. Multer parses multipart and optionally lifts a
     // file off the `weighbridgePhoto` field. lineItems arrives as a JSON
     // string in req.body (multipart can't carry arrays natively).

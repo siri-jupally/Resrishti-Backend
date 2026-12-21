@@ -154,23 +154,35 @@ const wasteChangeSchema = new mongoose.Schema(
 );
 
 // Live GPS tracking of a pickup in the field, surfaced to the client ONLY while
-// the pickup is active (see TRACKING_ACTIVE_STATUSES below). Two modes:
-//   - 'link': the agent pastes an external share URL (e.g. a Google Maps "share
-//     live location" link). The raw link is held here and NEVER returned in the
-//     general pickup payload — the client reaches it only through the gated
-//     /tracking endpoints, and only while the pickup is active.
-//   - 'gps':  the agent's device streams points we store here, pickup-scoped
-//     (not the agent's whole-day attendance trail), capped to the last N points.
+// the pickup is active (see TRACKING_ACTIVE_STATUSES below). Three modes:
+//   - 'link':    the agent pastes an external share URL (e.g. a Google Maps
+//     "share live location" link). The raw link is held here and NEVER returned
+//     in the general pickup payload — the client reaches it only through the
+//     gated /tracking endpoints, and only while the pickup is active.
+//   - 'gps':     the agent's OWN logged-in device streams points we store here,
+//     pickup-scoped (not the agent's whole-day attendance trail), capped to N.
+//   - 'weblink': a freelance DRIVER (no app, no login) opens a tokenized web
+//     page the agent shared; that page streams points to the public token-gated
+//     ingest endpoint, which land in the SAME `trail`. `token` holds a HASH of
+//     the one-time URL secret (never the raw secret); the raw secret lives only
+//     in the link the driver received. `tokenExpiresAt` is a hard backstop in
+//     addition to the isTrackingLive() window.
 // `endedAt` is stamped the moment the pickup leaves the active window (or the
 // agent stops sharing); once set, the client can no longer read or open it.
 const trackingPointSchema = new mongoose.Schema(
-    { lat: Number, lng: Number, at: { type: Date, default: Date.now } },
+    // `acc` = reported GPS accuracy radius in metres (optional; browser/SIM
+    // points are a circle, not a pin). Used by the map to draw a halo.
+    { lat: Number, lng: Number, acc: Number, at: { type: Date, default: Date.now } },
     { _id: false }
 );
 const trackingSchema = new mongoose.Schema(
     {
-        mode: { type: String, enum: ["link", "gps"] },
+        mode: { type: String, enum: ["link", "gps", "weblink"] },
         link: String,
+        // SHA-256 hash of the raw web-link token (mode 'weblink' only). The raw
+        // secret is in the driver's URL; we only ever store/compare the hash.
+        token: { type: String, index: true },
+        tokenExpiresAt: Date,
         startedAt: Date,
         endedAt: Date,
         by: {
@@ -328,6 +340,17 @@ const pickupSchema = new mongoose.Schema(
         // ones the agent never tags simply have none.
         vehicleNumber: { type: String, trim: true },
 
+        // Freelance driver on this run (3rd-party, not a staff Admin/Manager/
+        // Employee — so NOT the polymorphic `supervisor` above). Light inline
+        // snapshot, captured by the agent when they generate the live-tracking
+        // web link. `phone` is where the agent shares that link from their own
+        // device. Optional — older pickups and company-staff runs have none.
+        driver: {
+            name: { type: String, trim: true },
+            phone: { type: String, trim: true },
+            _id: false,
+        },
+
         // One entry per status change — photo, GPS, who, when.
         evidence: [evidenceSchema],
 
@@ -461,6 +484,17 @@ const MAX_TRACKING_POINTS = 500;
 const isTrackingLive = (pickup) => {
     if (!pickup || !pickup.tracking || !pickup.tracking.mode) return false;
     if (pickup.tracking.endedAt) return false;
+    // 'weblink' is DRIVER-owned: a freelance driver (not staff) controls the
+    // sharing, so liveness follows the token window — startedAt set and not yet
+    // expired — independent of who has advanced the pickup status. The status
+    // machine still closes it (updatePickupStatus stamps endedAt when the pickup
+    // leaves the active window), and tokenExpiresAt is a hard backstop.
+    if (pickup.tracking.mode === "weblink") {
+        if (!pickup.tracking.startedAt) return false;
+        const exp = pickup.tracking.tokenExpiresAt;
+        if (exp && Date.now() > new Date(exp).getTime()) return false;
+        return true;
+    }
     return TRACKING_ACTIVE_STATUSES.includes(pickup.status);
 };
 
@@ -495,11 +529,19 @@ const isClosedEquivalent = (statusOrPickup) => {
     return CLOSED_EQUIVALENT_STATUSES.includes(status);
 };
 
+// SHA-256 of a raw web-link tracking token. The raw secret only ever travels
+// in the driver's URL; what we persist and query on is this hash, so a DB read
+// never exposes a working link. Used by issueTrackLink (store) and the public
+// ingest controller (resolve).
+const hashTrackToken = (raw) =>
+    require("crypto").createHash("sha256").update(String(raw)).digest("hex");
+
 module.exports = Pickup;
 module.exports.photosOf = photosOf;
 module.exports.TRACKING_ACTIVE_STATUSES = TRACKING_ACTIVE_STATUSES;
 module.exports.V2_FIELD_STATUSES = V2_FIELD_STATUSES;
 module.exports.MAX_TRACKING_POINTS = MAX_TRACKING_POINTS;
+module.exports.hashTrackToken = hashTrackToken;
 module.exports.isTrackingLive = isTrackingLive;
 module.exports.isLegacyPipeline = isLegacyPipeline;
 module.exports.CLOSED_EQUIVALENT_STATUSES = CLOSED_EQUIVALENT_STATUSES;

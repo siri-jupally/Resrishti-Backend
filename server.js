@@ -241,6 +241,10 @@ app.use("/api/client/pickups", require("./routes/clientPortalPickupRoutes"));
 // Client recurring pickup schedules.
 app.use("/api/client/schedules", require("./routes/clientPortalScheduleRoutes"));
 
+// Public trip-tracking ingest — freelance driver's no-login web link. NO auth
+// middleware: the opaque URL token is the capability (token-gated inside).
+app.use("/api/track", require("./routes/trackPublicRoutes"));
+
 // Client Management module — admin/coordinator pickup triage endpoints
 // (Phase 1, Chunk 2). Auth via protectTriage (Admin OR Manager+canCoordinate).
 app.use("/api/admin/pickups", require("./routes/adminPickupRoutes"));

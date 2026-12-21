@@ -354,11 +354,14 @@ const getTracking = async (req, res) => {
         const t = pickup.tracking;
         const agentName = (pickup.supervisor && pickup.supervisor.name) || "Pickup agent";
 
-        if (t.mode === "gps") {
-            const trail = (t.trail || []).map((p) => ({ lat: p.lat, lng: p.lng, at: p.at }));
+        // 'gps' = staff device stream; 'weblink' = freelance driver's no-login
+        // page stream. Both land points in t.trail and render identically for
+        // the client (weblink points may carry an accuracy radius in `acc`).
+        if (t.mode === "gps" || t.mode === "weblink") {
+            const trail = (t.trail || []).map((p) => ({ lat: p.lat, lng: p.lng, acc: p.acc, at: p.at }));
             return res.json({
                 active: true,
-                mode: "gps",
+                mode: t.mode,
                 last: trail.length ? trail[trail.length - 1] : null,
                 trail,
                 agentName,
