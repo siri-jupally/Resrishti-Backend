@@ -139,6 +139,12 @@ describe("issueTrackLink (agent side)", () => {
         const { res } = await issue({ status: "closed", pipelineVersion: 2 });
         expect(res.statusCode).toBe(409);
     });
+
+    test("can be issued at 'accepted' (dispatch the driver before departure)", async () => {
+        const { res } = await issue({ status: "accepted" });
+        expect(res.statusCode).toBe(200);
+        expect(res.body.url).toMatch(/\/t\//);
+    });
 });
 
 describe("public ingest (driver side, no auth)", () => {

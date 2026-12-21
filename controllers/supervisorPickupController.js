@@ -1274,9 +1274,11 @@ const stopTracking = async (req, res) => {
 const weblinkTrackingEnabled = () =>
     String(process.env.WEBLINK_TRACKING_ENABLED || "").toLowerCase() === "true";
 
-// Statuses where a run is over (or not yet live) — no point issuing a link.
+// Statuses where a link can't be issued: not yet assigned (requested/rejected)
+// or the run is already over. 'accepted'/'scheduled' ARE allowed, so an agent can
+// hand the driver a link the moment the pickup is assigned, before it departs.
 const TRACK_LINK_BLOCKED_STATUSES = [
-    "requested", "accepted", "rejected", "processed", "cert-draft",
+    "requested", "rejected", "processed", "cert-draft",
     "cert-issued", "cert-sent", "closed", "cancelled", "failed", "no-show",
 ];
 
