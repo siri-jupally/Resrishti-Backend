@@ -192,7 +192,10 @@ const cdataHandshake = async (req, res) => {
         // attendance upload off on this firmware, so the device registered but
         // never pushed a punch. 1111111111 enables every stream (ATTLOG first).
         `TransTimes=00:00;23:59\r\nTransInterval=1\r\nTransFlag=1111111111\r\n` +
-        `TimeZone=5.5\r\nRealtime=1\r\nEncrypt=0\r\n`
+        // TimeZone in the ADMS push protocol is an INTEGER offset in MINUTES, not
+        // decimal hours. IST (UTC+5:30) = 330. The old decimal `5.5` could not be
+        // parsed, so the device fell back to GMT+5:00 and ran 30 min behind.
+        `TimeZone=330\r\nRealtime=1\r\nEncrypt=0\r\n`
     );
 };
 
