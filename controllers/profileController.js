@@ -1,23 +1,31 @@
 const Employee = require("../models/Employee");
 const Manager = require("../models/Manager");
 const { applyBankChange, notifyBankChange } = require("../utils/bankAccount");
+const { uploadFile } = require("../utils/s3");
 const multer = require("multer");
-const path = require("path");
-const fs = require("fs");
 
-// Save profile uploads locally under uploads/profiles and uploads/id-proofs
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const folder = file.fieldname === "profilePhoto" ? "uploads/profiles" : "uploads/id-proofs";
-        fs.mkdirSync(folder, { recursive: true });
-        cb(null, folder);
-    },
-    filename: (req, file, cb) => {
-        const uniqueName = `${Date.now()}-${file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-        cb(null, uniqueName);
-    },
-});
-const upload = multer({ storage });
+// Profile uploads go to S3, not the container's local disk. The backend runs in
+// a Docker container that is replaced on every deploy, so anything written to
+// local disk (as this used to do) is wiped the next time we ship — which is why
+// older profile photos vanished. Objects are stored under the same path shape
+// the app already serves them from ("uploads/profiles/..", "uploads/id-proofs/..")
+// so the stored value and the public URL stay identical, and the GET /uploads/*
+// route streams them straight back from S3.
+const upload = multer({ storage: multer.memoryStorage() });
+
+// Persist one in-memory uploaded file to S3 and return the stored key, which
+// doubles as the value kept on the person and the path it is served under.
+const persistUpload = async (file, folder) => {
+    const { key } = await uploadFile({
+        folder,
+        // Keep the name URL-safe: the frontend builds `${API}/${key}` without
+        // encoding, so spaces or odd characters would break the <img> src.
+        originalName: file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_"),
+        buffer: file.buffer,
+        contentType: file.mimetype,
+    });
+    return key;
+};
 
 const PROFILE_FIELDS = [
     "name", "dateOfBirth", "gender", "bloodGroup", "phone", "personalEmail",
@@ -87,13 +95,13 @@ const updateEmployeeProfile = async (req, res) => {
             if (req.body[f] !== undefined) employee[f] = req.body[f];
         });
 
-        // Handle file uploads (saved locally via multer diskStorage)
+        // Handle file uploads (persisted to S3 so they survive deploys).
         if (req.files) {
             if (req.files.profilePhoto && req.files.profilePhoto[0]) {
-                employee.profilePhoto = req.files.profilePhoto[0].path.replace(/\\/g, "/");
+                employee.profilePhoto = await persistUpload(req.files.profilePhoto[0], "uploads/profiles");
             }
             if (req.files.idProofDocument && req.files.idProofDocument[0]) {
-                employee.idProofDocument = req.files.idProofDocument[0].path.replace(/\\/g, "/");
+                employee.idProofDocument = await persistUpload(req.files.idProofDocument[0], "uploads/id-proofs");
             }
         }
 
@@ -165,10 +173,10 @@ const updateManagerProfile = async (req, res) => {
 
         if (req.files) {
             if (req.files.profilePhoto && req.files.profilePhoto[0]) {
-                manager.profilePhoto = req.files.profilePhoto[0].path.replace(/\\/g, "/");
+                manager.profilePhoto = await persistUpload(req.files.profilePhoto[0], "uploads/profiles");
             }
             if (req.files.idProofDocument && req.files.idProofDocument[0]) {
-                manager.idProofDocument = req.files.idProofDocument[0].path.replace(/\\/g, "/");
+                manager.idProofDocument = await persistUpload(req.files.idProofDocument[0], "uploads/id-proofs");
             }
         }
 

@@ -47,7 +47,10 @@ app.use(helmet({
 }));
 app.use(cors());
 app.use(express.json());
-app.use("/uploads", express.static("uploads"));
+// Served from S3 (durable across deploys) with a local-disk fallback — see
+// controllers/uploadsController.js. Replaces express.static("uploads"), whose
+// files lived on the container's disk and were wiped on every redeploy.
+app.use("/uploads", require("./controllers/uploadsController").serveUpload);
 
 // Rate Limiting
 //

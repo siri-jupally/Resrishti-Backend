@@ -23,6 +23,7 @@ const crypto = require("crypto");
 const {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
   GetBucketLifecycleConfigurationCommand,
   PutBucketLifecycleConfigurationCommand,
@@ -210,6 +211,29 @@ const uploadPickupEvidence = async ({ pickupID, status, buffer, contentType, ind
     return { bucket, key };
 };
 
+/**
+ * Stream an object back from S3 by key. Used by the GET /uploads/* route so
+ * profile photos and ID-proof documents survive container rebuilds — the
+ * backend container is replaced on every deploy, so anything on its local disk
+ * is wiped. Throws when the key is absent (NoSuchKey) so the caller can fall
+ * back to the local disk for files that have not been migrated.
+ *
+ * @param {Object} params
+ * @param {string} params.key - Full object key, e.g. "uploads/profiles/<file>".
+ * @returns {Promise<{ body: import("stream").Readable, contentType?: string, contentLength?: number }>}
+ */
+const getObjectStream = async ({ key }) => {
+  const bucket = process.env.S3_BUCKET_NAME;
+  if (!bucket) throw new Error("S3_BUCKET_NAME is not set");
+  const client = getS3Client();
+  const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  return {
+    body: out.Body,
+    contentType: out.ContentType,
+    contentLength: out.ContentLength,
+  };
+};
+
 const deleteS3Object = async ({ bucket, key }) => {
   if (STUB_S3) return;
   if (!bucket || !key) return;
@@ -311,6 +335,7 @@ module.exports = {
   uploadFile,
   uploadCheckinPhoto,
   uploadPickupEvidence,
+  getObjectStream,
   deleteS3Object,
   applyCheckinPhotoLifecycle,
   applyPickupEvidenceLifecycle,

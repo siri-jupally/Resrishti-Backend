@@ -408,10 +408,10 @@ const getOrgChart = async (req, res) => {
         const [admins, managers, employees] = await Promise.all([
             Admin.find().select("name email").lean(),
             Manager.find(active)
-                .select("name email jobRole department empNo canPreparePayroll canSupervise canCoordinate")
+                .select("name email jobRole department empNo profilePhoto canPreparePayroll canSupervise canCoordinate")
                 .sort({ name: 1 }).lean(),
             Employee.find(active)
-                .select("name email jobRole department empNo manager")
+                .select("name email jobRole department empNo profilePhoto manager")
                 .sort({ name: 1 }).lean(),
         ]);
 
@@ -419,11 +419,15 @@ const getOrgChart = async (req, res) => {
         // the bare admin login — borrow it (archived records included).
         const adminEmails = admins.map((a) => a.email);
         const [mNamed, eNamed] = await Promise.all([
-            Manager.find({ email: { $in: adminEmails } }).select("name email").lean(),
-            Employee.find({ email: { $in: adminEmails } }).select("name email").lean(),
+            Manager.find({ email: { $in: adminEmails } }).select("name email profilePhoto").lean(),
+            Employee.find({ email: { $in: adminEmails } }).select("name email profilePhoto").lean(),
         ]);
         const nameByEmail = new Map();
-        for (const p of [...mNamed, ...eNamed]) if (p.name) nameByEmail.set(p.email, p.name);
+        const photoByEmail = new Map();
+        for (const p of [...mNamed, ...eNamed]) {
+            if (p.name) nameByEmail.set(p.email, p.name);
+            if (p.profilePhoto) photoByEmail.set(p.email, p.profilePhoto);
+        }
 
         const tagOf = (p) => {
             const t = [];
@@ -435,6 +439,7 @@ const getOrgChart = async (req, res) => {
         const slim = (p) => ({
             _id: p._id, name: p.name || p.email, email: p.email,
             jobRole: p.jobRole || null, department: p.department || null, empNo: p.empNo ?? null,
+            profilePhoto: p.profilePhoto || null,
         });
 
         // Bucket each employee under their manager — but only if that manager is
@@ -458,6 +463,7 @@ const getOrgChart = async (req, res) => {
                 _id: a._id,
                 name: a.name || nameByEmail.get(a.email) || a.email,
                 email: a.email,
+                profilePhoto: photoByEmail.get(a.email) || null,
             })),
             managers: managers.map((m) => ({
                 ...slim(m),
