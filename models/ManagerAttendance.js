@@ -23,6 +23,9 @@ const managerAttendanceSchema = new mongoose.Schema(
         checkIn: {
             time: { type: Date },
             location: locationSchema,
+            // How THIS punch was made (app / biometric / manual) — per-side so a
+            // mixed day reads correctly. See Attendance.js. Unset on old records.
+            source: { type: String, enum: ["app", "biometric", "manual"] },
             photo: {
                 key: { type: String },
                 bucket: { type: String },
@@ -32,6 +35,7 @@ const managerAttendanceSchema = new mongoose.Schema(
         checkOut: {
             time: { type: Date },
             location: locationSchema,
+            source: { type: String, enum: ["app", "biometric", "manual"] },
         },
         // Multiple check-in/out pairs (used when policy.allowMultipleCheckIns is true).
         // Mirrors checkIn/checkOut for the first/last entry so existing reports keep working.
@@ -40,6 +44,7 @@ const managerAttendanceSchema = new mongoose.Schema(
                 checkIn: {
                     time: { type: Date },
                     location: locationSchema,
+                    source: { type: String, enum: ["app", "biometric", "manual"] },
                     photo: {
                         key: { type: String },
                         bucket: { type: String },
@@ -49,6 +54,7 @@ const managerAttendanceSchema = new mongoose.Schema(
                 checkOut: {
                     time: { type: Date },
                     location: locationSchema,
+                    source: { type: String, enum: ["app", "biometric", "manual"] },
                 },
                 _id: false,
             },

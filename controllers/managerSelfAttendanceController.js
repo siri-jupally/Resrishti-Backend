@@ -116,6 +116,17 @@ const checkIn = async (req, res) => {
             });
         }
 
+        // Office-biometric lock: on an office (WFO) day a locked manager must
+        // punch the fingerprint device — the app is only for an approved
+        // work-from-home / remote day. Same rule as employees.
+        if (req.manager.officeCheckinRequiresBiometric && requestedWorkMode === "WFO") {
+            return res.status(403).json({
+                code: "biometric_required",
+                message:
+                    "Office check-in must be done at the fingerprint device. The app works only on an approved work-from-home day.",
+            });
+        }
+
         let locationWithinBoundary = null;
         // "No GPS" vs "confirmed outside premises" — keep them distinct (#13).
         let locationMissing = false;
@@ -195,6 +206,7 @@ const checkIn = async (req, res) => {
             time: now,
             location: lat !== undefined ? { lat, lng, address } : undefined,
             photo,
+            source: "app",
         };
 
         if (existing) {
@@ -292,6 +304,16 @@ const checkOut = async (req, res) => {
             return res.status(400).json({ message: "No check-in found for today" });
         }
 
+        // Office-biometric lock (see checkIn): on an office day a locked manager
+        // also checks out at the fingerprint device. WFH/remote days still use app.
+        if (req.manager.officeCheckinRequiresBiometric && attendance.workMode === "WFO") {
+            return res.status(403).json({
+                code: "biometric_required",
+                message:
+                    "Office check-out must be done at the fingerprint device. The app works only on an approved work-from-home day.",
+            });
+        }
+
         // Find the most recent open session
         const lastSession = attendance.sessions?.[attendance.sessions.length - 1];
         const lastSessionOpen = lastSession && lastSession.checkIn?.time && !lastSession.checkOut?.time;
@@ -305,6 +327,7 @@ const checkOut = async (req, res) => {
         const checkOutPayload = {
             time: now,
             location: lat !== undefined ? { lat, lng, address } : undefined,
+            source: "app",
         };
 
         if (lastSessionOpen) {

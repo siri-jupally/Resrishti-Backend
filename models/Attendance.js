@@ -35,6 +35,11 @@ const attendanceSchema = new mongoose.Schema(
         checkIn: {
             time: { type: Date },
             location: locationSchema,
+            // How THIS punch was made — the mobile app or the office fingerprint
+            // device. Per-side (not just the day-level `source` below) so a mixed
+            // day reads correctly, e.g. in = biometric, out = app. Unset on old
+            // records; the UI falls back to the day-level `source`.
+            source: { type: String, enum: ["app", "biometric", "manual"] },
             // S3-stored selfie photo; auto-expires after 7 days via bucket lifecycle rule.
             photo: {
                 key: { type: String },
@@ -45,6 +50,7 @@ const attendanceSchema = new mongoose.Schema(
         checkOut: {
             time: { type: Date },
             location: locationSchema,
+            source: { type: String, enum: ["app", "biometric", "manual"] },
         },
         // Multiple check-in/out pairs (used when policy.allowMultipleCheckIns is true).
         // Mirrors checkIn/checkOut for the first/last entry so existing reports keep working.
@@ -53,6 +59,7 @@ const attendanceSchema = new mongoose.Schema(
                 checkIn: {
                     time: { type: Date },
                     location: locationSchema,
+                    source: { type: String, enum: ["app", "biometric", "manual"] },
                     photo: {
                         key: { type: String },
                         bucket: { type: String },
@@ -62,6 +69,7 @@ const attendanceSchema = new mongoose.Schema(
                 checkOut: {
                     time: { type: Date },
                     location: locationSchema,
+                    source: { type: String, enum: ["app", "biometric", "manual"] },
                 },
                 _id: false,
             },

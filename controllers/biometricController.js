@@ -78,7 +78,7 @@ async function applyPunch({ device, personType, person, instant, date, minutes, 
             const threshold = minutesFromHHMM(policy.checkInStartTime) + (policy.lateThresholdMinutes || 15);
             isLate = minutes > threshold;
         }
-        rec.checkIn = { time: instant, location: loc };
+        rec.checkIn = { time: instant, location: loc, source: "biometric" };
         rec.workMode = "WFO";
         rec.status = "present";
         rec.approvalStatus = "auto-approved"; // on-site proof
@@ -94,7 +94,7 @@ async function applyPunch({ device, personType, person, instant, date, minutes, 
         return { action: "ignored-earlier" }; // duplicate or before check-in
     }
 
-    rec.checkOut = { time: instant, location: loc };
+    rec.checkOut = { time: instant, location: loc, source: "biometric" };
     const ms = new Date(rec.checkOut.time) - new Date(rec.checkIn.time);
     rec.workingHours = round2(ms / (1000 * 60 * 60));
     const halfThreshold = policy?.halfDayThresholdHours || 4;

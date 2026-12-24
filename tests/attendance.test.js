@@ -2438,3 +2438,84 @@ describe("Weekend Handling", () => {
         expect(true).toBe(true); // documented
     });
 });
+
+describe("Office biometric check-in lock", () => {
+    let managerId;
+
+    beforeEach(async () => {
+        const manager = await Manager.create({
+            name: "Lock Mgr",
+            email: "mgr-lock@test.com",
+            password: "password123",
+        });
+        managerId = manager._id;
+        await AttendancePolicy.create({
+            officeLocations: [{ name: "HQ", lat: 17.385, lng: 78.4867, radiusMeters: 200 }],
+            checkInStartTime: "09:00",
+            lateThresholdMinutes: 15,
+            checkOutMinTime: "17:00",
+            workingHoursPerDay: 8,
+            halfDayThresholdHours: 4,
+            requireApprovalForWfh: false,
+            requireApprovalForRemote: false,
+        });
+    });
+
+    const makeEmp = (over = {}) =>
+        Employee.create({
+            name: "Emp",
+            email: `${Math.random().toString(36).slice(2)}@test.com`,
+            password: "password123",
+            manager: managerId,
+            defaultWorkMode: "WFO",
+            ...over,
+        });
+
+    test("blocks an app office (WFO) check-in for a locked employee", async () => {
+        const emp = await makeEmp({ officeCheckinRequiresBiometric: true });
+        const { checkIn } = require("../controllers/attendanceController");
+        const res = mockRes();
+        await checkIn(mockReq({ employee: emp, body: { lat: 17.385, lng: 78.4867, workMode: "WFO" } }), res);
+        expect(res.statusCode).toBe(403);
+        expect(res.body.code).toBe("biometric_required");
+    });
+
+    test("allows a work-from-home app check-in for a locked employee", async () => {
+        const emp = await makeEmp({
+            officeCheckinRequiresBiometric: true,
+            homeLocation: { lat: 17.4, lng: 78.5 },
+        });
+        const { checkIn } = require("../controllers/attendanceController");
+        const res = mockRes();
+        await checkIn(mockReq({ employee: emp, body: { lat: 17.4, lng: 78.5, workMode: "WFH" } }), res);
+        expect([200, 201]).toContain(res.statusCode);
+        expect(res.body.checkIn.source).toBe("app");
+    });
+
+    test("stamps checkIn.source = 'app' for a normal (unlocked) app check-in", async () => {
+        const emp = await makeEmp();
+        const { checkIn } = require("../controllers/attendanceController");
+        const res = mockRes();
+        await checkIn(mockReq({ employee: emp, body: { lat: 17.385, lng: 78.4867, workMode: "WFO" } }), res);
+        expect(res.statusCode).toBe(201);
+        expect(res.body.checkIn.source).toBe("app");
+    });
+
+    test("blocks an app check-out on a locked employee's office day", async () => {
+        const emp = await makeEmp({ officeCheckinRequiresBiometric: true });
+        // A biometric office check-in already recorded for today.
+        await Attendance.create({
+            employee: emp._id,
+            date: getTodayStr(),
+            checkIn: { time: new Date(), source: "biometric" },
+            workMode: "WFO",
+            status: "present",
+            source: "biometric",
+        });
+        const { checkOut } = require("../controllers/attendanceController");
+        const res = mockRes();
+        await checkOut(mockReq({ employee: emp, body: {} }), res);
+        expect(res.statusCode).toBe(403);
+        expect(res.body.code).toBe("biometric_required");
+    });
+});

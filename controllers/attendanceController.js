@@ -114,6 +114,18 @@ const checkIn = async (req, res) => {
             });
         }
 
+        // Office-biometric lock: a person flagged "office check-in must be
+        // biometric" cannot use the app for an office (WFO) day — they punch the
+        // fingerprint device instead. Approved WFH/remote days (gated below and
+        // geofenced to home) still work through the app.
+        if (req.employee.officeCheckinRequiresBiometric && requestedWorkMode === "WFO") {
+            return res.status(403).json({
+                code: "biometric_required",
+                message:
+                    "Office check-in must be done at the fingerprint device. The app works only on an approved work-from-home day.",
+            });
+        }
+
         const modeCheck = await checkWorkModeAllowed({
             policy,
             Attendance,
@@ -217,6 +229,7 @@ const checkIn = async (req, res) => {
             time: now,
             location: lat !== undefined ? { lat, lng, address } : undefined,
             photo,
+            source: "app",
         };
 
         if (existing) {
@@ -318,6 +331,17 @@ const checkOut = async (req, res) => {
             return res.status(400).json({ message: "No check-in found for today" });
         }
 
+        // Office-biometric lock (see checkIn): on an office day a locked person
+        // also checks out at the fingerprint device, so the whole office day is a
+        // single device record. Approved WFH/remote days still check out via app.
+        if (req.employee.officeCheckinRequiresBiometric && attendance.workMode === "WFO") {
+            return res.status(403).json({
+                code: "biometric_required",
+                message:
+                    "Office check-out must be done at the fingerprint device. The app works only on an approved work-from-home day.",
+            });
+        }
+
         // Find the most recent open session
         const lastSession = attendance.sessions?.[attendance.sessions.length - 1];
         const lastSessionOpen = lastSession && lastSession.checkIn?.time && !lastSession.checkOut?.time;
@@ -331,6 +355,7 @@ const checkOut = async (req, res) => {
         const checkOutPayload = {
             time: now,
             location: lat !== undefined ? { lat, lng, address } : undefined,
+            source: "app",
         };
 
         // Close the active session (either the latest in the array, or the legacy single session)

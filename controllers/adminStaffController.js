@@ -29,7 +29,7 @@ const STAFF_FIELDS =
     "name email phone jobRole department joiningDate profilePhoto bloodGroup " +
     "isFirstLogin isProfileComplete bank bankUpdatedAt empNo isTestAccount " +
     "archived archivedAt archivedByName " +
-    "canSupervise canCoordinate canPreparePayroll createdAt";
+    "canSupervise canCoordinate canPreparePayroll officeCheckinRequiresBiometric createdAt";
 
 /* The job tags somebody carries, as words rather than booleans. */
 const tagsOf = (person, role) => {
@@ -100,6 +100,7 @@ const listStaff = async (req, res) => {
                 canSupervise: Boolean(person.canSupervise),
                 canCoordinate: Boolean(person.canCoordinate),
                 canPreparePayroll: Boolean(person.canPreparePayroll),
+                officeCheckinRequiresBiometric: Boolean(person.officeCheckinRequiresBiometric),
                 // Their own salary account, which they enter themselves.
                 hasBankDetails: Boolean(person.bank?.accountNumber),
                 bankUpdatedAt: person.bankUpdatedAt || null,

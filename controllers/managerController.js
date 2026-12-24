@@ -155,7 +155,7 @@ const deleteEmployee = async (req, res) => {
 
 // PATCH /api/manager/employees/:id
 const updateEmployee = async (req, res) => {
-  const { name, email, password, canSupervise } = req.body;
+  const { name, email, password, canSupervise, officeCheckinRequiresBiometric } = req.body;
   try {
     const employee = await Employee.findOne({
       _id: req.params.id,
@@ -174,9 +174,13 @@ const updateEmployee = async (req, res) => {
     if (typeof canSupervise === "boolean") {
       employee.canSupervise = canSupervise;
     }
+    // Office-biometric lock — a manager can set it for their own team member.
+    if (typeof officeCheckinRequiresBiometric === "boolean") {
+      employee.officeCheckinRequiresBiometric = officeCheckinRequiresBiometric;
+    }
 
     await employee.save();
-    res.json({ _id: employee._id, email: employee.email, name: employee.name, canSupervise: employee.canSupervise });
+    res.json({ _id: employee._id, email: employee.email, name: employee.name, canSupervise: employee.canSupervise, officeCheckinRequiresBiometric: employee.officeCheckinRequiresBiometric });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

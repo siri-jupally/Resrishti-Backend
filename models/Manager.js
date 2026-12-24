@@ -132,6 +132,11 @@ const managerSchema = new mongoose.Schema(
       type: [{ type: String, enum: ["WFO", "WFH", "remote"] }],
       default: undefined,
     },
+    // When true, this person cannot use the mobile app to check in/out on an
+    // office (WFO) day — office attendance must be a biometric fingerprint punch.
+    // The app still works on an approved work-from-home / remote day. See
+    // controllers/attendanceController.js / managerSelfAttendanceController.js.
+    officeCheckinRequiresBiometric: { type: Boolean, default: false },
     department: { type: String },
     joiningDate: { type: String },
 
