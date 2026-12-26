@@ -22,7 +22,7 @@ const { lockBlocksRange } = require("../utils/attendanceLock");
 // POST /api/admin/managers
 const createManager = async (req, res) => {
     try {
-        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate, officeCheckinRequiresBiometric } = req.body;
+        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate } = req.body;
         if (!email || !password) {
             return res.status(400).json({ message: "Email and password are required" });
         }
@@ -44,7 +44,6 @@ const createManager = async (req, res) => {
             joiningDate: joiningDate || undefined,
             canSupervise: canSupervise === true,
             canCoordinate: canCoordinate === true,
-            officeCheckinRequiresBiometric: officeCheckinRequiresBiometric === true,
         });
         // A role from the fixed list sets the label and the attendance modes.
         const roleError = await applyJobRole(manager, "manager", jobRoleId);
@@ -61,7 +60,6 @@ const createManager = async (req, res) => {
             joiningDate: manager.joiningDate,
             canSupervise: manager.canSupervise,
             canCoordinate: manager.canCoordinate,
-            officeCheckinRequiresBiometric: manager.officeCheckinRequiresBiometric,
             createdAt: manager.createdAt,
         });
     } catch (err) {
@@ -105,7 +103,7 @@ const updateManager = async (req, res) => {
             return res.status(404).json({ message: "Manager not found" });
         }
 
-        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate, officeCheckinRequiresBiometric } = req.body;
+        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate } = req.body;
         if (name !== undefined) manager.name = name;
         if (email !== undefined) manager.email = email;
         if (password) manager.password = password;
@@ -114,7 +112,6 @@ const updateManager = async (req, res) => {
         if (joiningDate !== undefined) manager.joiningDate = joiningDate;
         if (typeof canSupervise === "boolean") manager.canSupervise = canSupervise;
         if (typeof canCoordinate === "boolean") manager.canCoordinate = canCoordinate;
-        if (typeof officeCheckinRequiresBiometric === "boolean") manager.officeCheckinRequiresBiometric = officeCheckinRequiresBiometric;
 
         // Applied after the free-text jobRole so a chosen role's name wins.
         const roleError = await applyJobRole(manager, "manager", jobRoleId);
@@ -128,7 +125,6 @@ const updateManager = async (req, res) => {
             role: manager.role,
             canSupervise: manager.canSupervise,
             canCoordinate: manager.canCoordinate,
-            officeCheckinRequiresBiometric: manager.officeCheckinRequiresBiometric,
         });
     } catch (err) {
         res.status(500).json({ message: err.message });
@@ -220,12 +216,12 @@ const reassignEmployee = async (req, res) => {
 // incoming client requests, which stays with Admins and Managers.
 const updateEmployeePermissions = async (req, res) => {
     try {
-        const { canSupervise, officeCheckinRequiresBiometric } = req.body;
+        const { canSupervise } = req.body;
 
-        if (typeof canSupervise !== "boolean" && typeof officeCheckinRequiresBiometric !== "boolean") {
+        if (typeof canSupervise !== "boolean") {
             return res
                 .status(400)
-                .json({ message: "canSupervise or officeCheckinRequiresBiometric (boolean) is required" });
+                .json({ message: "canSupervise (boolean) is required" });
         }
 
         const employee = await Employee.findById(req.params.id);
@@ -233,10 +229,7 @@ const updateEmployeePermissions = async (req, res) => {
             return res.status(404).json({ message: "Employee not found" });
         }
 
-        if (typeof canSupervise === "boolean") employee.canSupervise = canSupervise;
-        if (typeof officeCheckinRequiresBiometric === "boolean") {
-            employee.officeCheckinRequiresBiometric = officeCheckinRequiresBiometric;
-        }
+        employee.canSupervise = canSupervise;
         await employee.save();
 
         const updated = await Employee.findById(employee._id)

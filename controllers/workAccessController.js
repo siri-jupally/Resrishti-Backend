@@ -105,6 +105,9 @@ const describeAccess = async (person, kind) => {
         jobRole: roleName,
         workModesOverride: cleanModes(person.workModesOverride),
         allowedWorkModes: modes,
+        // Office attendance must be a biometric device punch (the mobile app is
+        // blocked for office days). A separate axis from which modes are allowed.
+        officeCheckinRequiresBiometric: !!person.officeCheckinRequiresBiometric,
         source, // "override" | "role" | "unassigned"
         manager: kind === "employee" && person.manager?.name
             ? { _id: person.manager._id, name: person.manager.name }
@@ -293,14 +296,14 @@ const listWorkAccess = async (req, res) => {
             kind === "manager"
                 ? []
                 : Employee.find({ archived: { $ne: true }, isTestAccount: { $ne: true } })
-                    .select("name email manager jobRoleId workModesOverride")
+                    .select("name email manager jobRoleId workModesOverride officeCheckinRequiresBiometric")
                     .populate("jobRoleId", "name allowedWorkModes")
                     .populate("manager", "name")
                     .sort({ name: 1 }),
             kind === "employee"
                 ? []
                 : Manager.find({ archived: { $ne: true }, isTestAccount: { $ne: true } })
-                    .select("name email jobRoleId workModesOverride")
+                    .select("name email jobRoleId workModesOverride officeCheckinRequiresBiometric")
                     .populate("jobRoleId", "name allowedWorkModes")
                     .sort({ name: 1 }),
         ]);
@@ -344,6 +347,12 @@ const updateWorkAccess = (kind) => async (req, res) => {
                 // nobody should be left unable to check in at all.
                 person.set("workModesOverride", modes.length ? modes : undefined);
             }
+        }
+
+        // Office-biometric lock lives here too, alongside the mode access, rather
+        // than in a separate Staff edit form — it is an attendance-access rule.
+        if (typeof req.body.officeCheckinRequiresBiometric === "boolean") {
+            person.officeCheckinRequiresBiometric = req.body.officeCheckinRequiresBiometric;
         }
 
         const { modes } = await resolveAllowedWorkModes(person);
