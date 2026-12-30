@@ -605,6 +605,9 @@ const getPolicy = async (req, res) => {
             allowedWorkModes: access.modes,
             workModeAccessSource: access.source,
             jobRoleName: access.roleName,
+            // So the check-in screen shows "use the fingerprint device" on an
+            // office day instead of a Check-In button the server would refuse.
+            officeCheckinRequiresBiometric: !!req.manager.officeCheckinRequiresBiometric,
         });
     } catch (err) {
         res.status(500).json({ message: err.message });
