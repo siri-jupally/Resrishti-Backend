@@ -56,6 +56,14 @@ function joinKey(doc) {
     return doc._id.getTimestamp().getTime();
 }
 
+// Tie-break for people who share a joining date: order them by when their
+// record was actually created (earliest first), so same-date staff get a
+// stable, time-based sequence rather than an arbitrary one.
+function createdKey(doc) {
+    if (doc.createdAt) return new Date(doc.createdAt).getTime();
+    return doc._id.getTimestamp().getTime();
+}
+
 const run = async () => {
     const uri = process.env.MONGO_URI || process.env.MONGODB_URI;
     if (!uri) {
@@ -70,11 +78,14 @@ const run = async () => {
     console.log(` Mode:                 ${WRITE ? "WRITE (will modify records)" : "DRY RUN (no changes)"}`);
     console.log("────────────────────────────────────────────────────────\n");
 
-    // Staff who don't already have a code — and are NOT test accounts.
+    // Staff who don't already have a code — and are neither a test account nor
+    // archived. Archived people have left (or were promoted/removed); a code is
+    // the biometric User ID and belongs only to active staff.
     const needsCode = {
         $and: [
             { $or: [{ empNo: { $exists: false } }, { empNo: null }] },
             { isTestAccount: { $ne: true } },
+            { archived: { $ne: true } },
         ],
     };
     const [employees, managers] = await Promise.all([
@@ -84,6 +95,9 @@ const run = async () => {
     const skippedTest =
         (await Employee.countDocuments({ isTestAccount: true })) +
         (await Manager.countDocuments({ isTestAccount: true }));
+    const skippedArchived =
+        (await Employee.countDocuments({ archived: true })) +
+        (await Manager.countDocuments({ archived: true }));
 
     // Highest code already in use (so we never reassign one), and the current
     // sequence position. Start from whichever is higher.
@@ -107,12 +121,17 @@ const run = async () => {
             const bf = b.doc.email?.toLowerCase() === FOUNDER ? 0 : 1;
             if (af !== bf) return af - bf;
         }
-        return joinKey(a.doc) - joinKey(b.doc);
+        // Same joining date → order by actual record-creation time, then by id
+        // (itself time-ordered) so the result is always deterministic.
+        return (joinKey(a.doc) - joinKey(b.doc))
+            || (createdKey(a.doc) - createdKey(b.doc))
+            || String(a.doc._id).localeCompare(String(b.doc._id));
     });
 
     console.log(`Highest code in use:  ${maxExisting ? formatEmpCode(maxExisting) : "(none)"}`);
     console.log(`Counter at:           ${counterValue ? formatEmpCode(counterValue) : "(unset)"}`);
     console.log(`Test accounts skipped: ${skippedTest}`);
+    console.log(`Archived skipped:      ${skippedArchived}`);
     if (FOUNDER) console.log(`Founder pinned first:  ${FOUNDER}`);
     console.log(`Need a code:          ${employees.length} employees, ${managers.length} managers\n`);
 
