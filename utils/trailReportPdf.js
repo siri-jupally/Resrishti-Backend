@@ -3,15 +3,20 @@
 
   Renders the live-tracking trail (works for 'gps', 'weblink' or 'link'+gps
   points) as a client-ready PDF: a header, a meta block (pickup, client,
-  vehicle, driver, window, distance), a self-contained SVG route sketch (the
-  points plotted in a bounding box — no external map tiles, so nothing leaks and
-  it works offline), and a timeline table of every stored point.
+  vehicle, driver, window, distance), the route drawn on a real street map, and
+  a timeline table of every stored point.
+
+  The map is built from OpenStreetMap raster tiles (the same free, key-less
+  source the app already uses for its in-browser Leaflet trail view). Tiles are
+  fetched server-side, embedded as data URIs and positioned under an SVG route
+  overlay. If the tiles can't be fetched (offline / network blocked), it falls
+  back to a self-contained SVG route sketch so the report always renders.
 
   Same @react-pdf/renderer stack as the payslip / certificates.
 */
 const React = require("react");
 const {
-    Document, Page, View, Text, StyleSheet, Svg, Polyline, Circle, renderToBuffer,
+    Document, Page, View, Text, Image, StyleSheet, Svg, Polyline, Circle, renderToBuffer,
 } = require("@react-pdf/renderer");
 
 const e = React.createElement;
@@ -20,6 +25,11 @@ const INK = "#10261d";
 const MUTED = "#5c6b64";
 const LINE = "#e2e8f0";
 const BRAND = "#1e9e50";
+
+const TILE = 256;
+const MAP_W = 500;         // map canvas width  (fits inside the A4 content box)
+const MAP_H = 300;         // map canvas height
+const OSM_UA = "ReSrishti-Trail/1.0 (+https://resrishti.com)"; // OSM tile-policy UA
 
 // Metres between two points (haversine).
 const distM = (a, b) => {
@@ -48,6 +58,84 @@ const fmtDuration = (ms) => {
     return h ? `${h}h ${m}m` : `${m}m`;
 };
 
+// ---- Web Mercator (world pixels at a given zoom) -------------------------
+const lngToPx = (lng, z) => ((lng + 180) / 360) * TILE * 2 ** z;
+const latToPx = (lat, z) => {
+    const s = Math.sin((lat * Math.PI) / 180);
+    const clamped = Math.min(Math.max(s, -0.9999), 0.9999);
+    return (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * TILE * 2 ** z;
+};
+
+// Largest zoom (<=18) at which the padded bounding box still fits the canvas.
+const pickZoom = (minLat, maxLat, minLng, maxLng) => {
+    for (let z = 18; z >= 2; z--) {
+        const w = lngToPx(maxLng, z) - lngToPx(minLng, z);
+        const h = latToPx(minLat, z) - latToPx(maxLat, z); // south (minLat) => larger y
+        if (w <= MAP_W * 0.82 && h <= MAP_H * 0.82) return z;
+    }
+    return 2;
+};
+
+// Fetch one OSM tile and return it as a PNG data URI (or null on failure).
+async function fetchTile(z, x, y) {
+    const url = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    try {
+        const res = await fetch(url, {
+            headers: { "User-Agent": OSM_UA, Accept: "image/png" },
+            signal: AbortSignal.timeout(6000),
+        });
+        if (!res.ok) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!buf.length) return null;
+        return `data:image/png;base64,${buf.toString("base64")}`;
+    } catch {
+        return null;
+    }
+}
+
+/*
+  Build a static street-map backdrop covering all points. Returns
+  { z, left, top, tiles:[{x,y,src}], project(lat,lng) } or null if no tiles
+  could be fetched (caller then falls back to the SVG sketch).
+*/
+async function buildStaticMap(points) {
+    const lats = points.map((p) => Number(p.lat)).filter(Number.isFinite);
+    const lngs = points.map((p) => Number(p.lng)).filter(Number.isFinite);
+    if (!lats.length || !lngs.length) return null;
+
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+    const z = pickZoom(minLat, maxLat, minLng, maxLng);
+
+    const centerPxX = (lngToPx(minLng, z) + lngToPx(maxLng, z)) / 2;
+    const centerPxY = (latToPx(minLat, z) + latToPx(maxLat, z)) / 2;
+    const left = centerPxX - MAP_W / 2;
+    const top = centerPxY - MAP_H / 2;
+
+    const maxIdx = 2 ** z - 1;
+    const clamp = (v) => Math.min(Math.max(v, 0), maxIdx);
+    const xStart = clamp(Math.floor(left / TILE));
+    const xEnd = clamp(Math.floor((left + MAP_W) / TILE));
+    const yStart = clamp(Math.floor(top / TILE));
+    const yEnd = clamp(Math.floor((top + MAP_H) / TILE));
+
+    const jobs = [];
+    for (let x = xStart; x <= xEnd; x++) {
+        for (let y = yStart; y <= yEnd; y++) {
+            jobs.push(fetchTile(z, x, y).then((src) => ({ x, y, src })));
+        }
+    }
+    const results = await Promise.all(jobs);
+    const tiles = results.filter((t) => t.src);
+    if (!tiles.length) return null; // total network failure -> sketch fallback
+
+    const project = (lat, lng) => ({
+        x: lngToPx(Number(lng), z) - left,
+        y: latToPx(Number(lat), z) - top,
+    });
+    return { z, left, top, tiles, project };
+}
+
 const styles = StyleSheet.create({
     page: { paddingTop: 36, paddingBottom: 44, paddingHorizontal: 40, fontSize: 9.5, color: INK, fontFamily: "Helvetica" },
     header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", borderBottomWidth: 2, borderBottomColor: BRAND, paddingBottom: 8, marginBottom: 14 },
@@ -59,7 +147,12 @@ const styles = StyleSheet.create({
     metaLabel: { fontSize: 7.5, color: MUTED, textTransform: "uppercase", letterSpacing: 0.4 },
     metaValue: { fontSize: 10.5, color: INK, marginTop: 1, fontFamily: "Helvetica-Bold" },
     sectionTitle: { fontSize: 11, fontFamily: "Helvetica-Bold", color: INK, marginBottom: 6 },
-    mapBox: { borderWidth: 1, borderColor: LINE, borderRadius: 6, padding: 6, marginBottom: 16, backgroundColor: "#f6fbf8" },
+    mapBox: { borderWidth: 1, borderColor: LINE, borderRadius: 6, overflow: "hidden", marginBottom: 4, backgroundColor: "#eef3f1" },
+    mapCanvas: { width: MAP_W, height: MAP_H, position: "relative", overflow: "hidden" },
+    tile: { position: "absolute", width: TILE, height: TILE },
+    mapOverlay: { position: "absolute", top: 0, left: 0 },
+    attrib: { fontSize: 6.5, color: MUTED, textAlign: "right", marginBottom: 16, marginTop: 2 },
+    sketchBox: { borderWidth: 1, borderColor: LINE, borderRadius: 6, padding: 6, marginBottom: 16, backgroundColor: "#f6fbf8" },
     row: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: LINE, paddingVertical: 3.5 },
     th: { fontSize: 8, fontFamily: "Helvetica-Bold", color: MUTED, textTransform: "uppercase" },
     cell: { fontSize: 8.5 },
@@ -68,10 +161,31 @@ const styles = StyleSheet.create({
     empty: { fontSize: 11, color: MUTED, marginTop: 20, textAlign: "center" },
 });
 
-// Plot the points into a fixed-size SVG box (lat up, lng right), normalised to
-// the bounding box with a margin. Returns a Polyline + start/end dots.
+// Real street map: OSM tiles with the route + start/end markers drawn on top.
+const MapView = ({ points, map }) => {
+    const proj = points.map((p) => map.project(p.lat, p.lng));
+    const pts = proj.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const first = proj[0], last = proj[proj.length - 1];
+    return e(View, { style: styles.mapCanvas },
+        ...map.tiles.map((t, i) =>
+            e(Image, {
+                key: `t${i}`,
+                src: t.src,
+                style: [styles.tile, { left: t.x * TILE - map.left, top: t.y * TILE - map.top }],
+            })
+        ),
+        e(Svg, { style: styles.mapOverlay, width: MAP_W, height: MAP_H, viewBox: `0 0 ${MAP_W} ${MAP_H}` },
+            points.length > 1 && e(Polyline, { points: pts, stroke: "#1340c4", strokeWidth: 3.2, fill: "none" }),
+            points.length > 1 && e(Polyline, { points: pts, stroke: "#5b8def", strokeWidth: 1.4, fill: "none" }),
+            first && e(Circle, { cx: first.x, cy: first.y, r: 5.5, fill: "#0f7a3c", stroke: "#fff", strokeWidth: 1.6 }),
+            last && e(Circle, { cx: last.x, cy: last.y, r: 5.5, fill: "#c93a3a", stroke: "#fff", strokeWidth: 1.6 }),
+        ),
+    );
+};
+
+// Fallback: plot the points into a fixed-size SVG box (lat up, lng right).
 const RouteSketch = ({ points }) => {
-    const W = 515, H = 220, PAD = 14;
+    const W = 500, H = 300, PAD = 14;
     const lats = points.map((p) => p.lat), lngs = points.map((p) => p.lng);
     const minLat = Math.min(...lats), maxLat = Math.max(...lats);
     const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
@@ -93,7 +207,7 @@ const Meta = ({ label, value }) =>
         e(Text, { style: styles.metaValue }, value || "—"),
     );
 
-const TrailDocument = ({ pickup, points, company }) => {
+const TrailDocument = ({ pickup, points, company, map }) => {
     const n = points.length;
     const first = n ? points[0] : null;
     const last = n ? points[n - 1] : null;
@@ -131,7 +245,12 @@ const TrailDocument = ({ pickup, points, company }) => {
                 ? e(Text, { style: styles.empty }, "No location points were recorded for this pickup.")
                 : e(View, null,
                     e(Text, { style: styles.sectionTitle }, "Route (start green · end red)"),
-                    e(View, { style: styles.mapBox }, e(RouteSketch, { points })),
+                    map
+                        ? e(View, null,
+                            e(View, { style: styles.mapBox }, e(MapView, { points, map })),
+                            e(Text, { style: styles.attrib }, "Map data © OpenStreetMap contributors"),
+                        )
+                        : e(View, { style: styles.sketchBox }, e(RouteSketch, { points })),
                     e(Text, { style: styles.sectionTitle }, "Timeline"),
                     e(View, { style: styles.row },
                         e(Text, { style: [styles.th, styles.cIdx] }, "#"),
@@ -160,9 +279,17 @@ const TrailDocument = ({ pickup, points, company }) => {
 /**
  * @param {Object} pickup  Pickup doc/object (needs pickupID, client/site snapshots, vehicleNumber, driver, status, tracking.mode)
  * @param {Array}  points  [{ lat, lng, acc?, at }]
+ * @param {Object} options { company?, map? } — map:false skips tile fetching (SVG sketch only)
  * @returns {Promise<Buffer>}
  */
-const renderTrailReportPdf = async (pickup, points = [], options = {}) =>
-    renderToBuffer(e(TrailDocument, { pickup, points, company: options.company || "ReSrishti" }));
+const renderTrailReportPdf = async (pickup, points = [], options = {}) => {
+    let map = null;
+    if (points.length && options.map !== false) {
+        try { map = await buildStaticMap(points); } catch { map = null; }
+    }
+    return renderToBuffer(e(TrailDocument, {
+        pickup, points, company: options.company || "ReSrishti", map,
+    }));
+};
 
-module.exports = { renderTrailReportPdf, distM };
+module.exports = { renderTrailReportPdf, distM, buildStaticMap };
