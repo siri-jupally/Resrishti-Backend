@@ -63,4 +63,27 @@ describe("statutory deductions", () => {
         const s = { statutory: { pf: { enabled: true, employeeRate: 12, wageBasis: "gross", capToCeiling: false } } };
         expect(computeStatutory(0, s).total).toBe(0);
     });
+
+    test("Insurance — flat premium only for staff NOT covered by ESI", () => {
+        const s = {
+            statutory: {
+                esi: { enabled: true, employeeRate: 0.75, grossCeiling: 21000 },
+                insurance: { enabled: true, amount: 1100, minGross: 21000 },
+            },
+        };
+        // Above the ESI ceiling → ESI does not apply, the flat insurance does.
+        let r = computeStatutory(25000, s);
+        expect(r.esi).toBe(0);
+        expect(r.insurance).toBe(1100);
+        // At/below the ESI ceiling → ESI applies, insurance does NOT (never both).
+        r = computeStatutory(18000, s);
+        expect(r.esi).toBe(135);
+        expect(r.insurance).toBe(0);
+    });
+
+    test("Insurance — off by default changes nothing", () => {
+        expect(computeStatutory(40000, { statutory: {} }).insurance).toBe(0);
+        const s = { statutory: { insurance: { enabled: false, amount: 1100, minGross: 21000 } } };
+        expect(computeStatutory(40000, s).total).toBe(0);
+    });
 });

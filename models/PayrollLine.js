@@ -77,6 +77,7 @@ const payrollLineSchema = new mongoose.Schema(
             esi: { type: Number, default: 0 },
             pt: { type: Number, default: 0 },
             tds: { type: Number, default: 0 },
+            insurance: { type: Number, default: 0 },
             _id: false,
         },
         adjustments: { type: Number, default: 0 },

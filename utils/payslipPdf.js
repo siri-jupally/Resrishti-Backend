@@ -320,6 +320,7 @@ const MoneyTable = ({ line }) => {
     const statRows = [
         ["Provident Fund (PF)", st.pf],
         ["Employee State Insurance (ESI)", st.esi],
+        ["Group Insurance", st.insurance],
         ["Professional Tax", st.pt],
         ["TDS", st.tds],
     ].filter(([, v]) => Number(v) > 0);

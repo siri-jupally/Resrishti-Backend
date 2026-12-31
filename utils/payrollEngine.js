@@ -34,7 +34,7 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 */
 const computeStatutory = (gross, settings) => {
     const s = settings?.statutory || {};
-    const out = { pf: 0, esi: 0, pt: 0, tds: 0 };
+    const out = { pf: 0, esi: 0, pt: 0, tds: 0, insurance: 0 };
     if (!(gross > 0)) return { ...out, total: 0 };
 
     // PF — a percent of a wage base (whole gross, or a "basic" taken as a
@@ -64,7 +64,14 @@ const computeStatutory = (gross, settings) => {
         out.tds = round2(gross * ((Number(s.tds.flatPercent) || 0) / 100));
     }
 
-    out.total = round2(out.pf + out.esi + out.pt + out.tds);
+    // Group / medical insurance — a flat premium for staff NOT covered by ESI
+    // (earning above the ESI ceiling). Never charged on top of ESI, so it only
+    // applies when ESI did not (out.esi === 0) and gross meets the threshold.
+    if (s.insurance?.enabled && out.esi === 0 && gross >= (Number(s.insurance.minGross) || 0)) {
+        out.insurance = round2(Number(s.insurance.amount) || 0);
+    }
+
+    out.total = round2(out.pf + out.esi + out.pt + out.tds + out.insurance);
     return out;
 };
 

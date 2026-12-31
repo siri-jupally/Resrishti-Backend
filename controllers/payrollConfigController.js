@@ -159,6 +159,7 @@ const updateSettings = async (req, res) => {
                 esi: { enabled: false, employeeRate: 0.75, grossCeiling: 21000, ...(cur.esi || {}) },
                 pt: { enabled: false, amount: 200, minGross: 15000, ...(cur.pt || {}) },
                 tds: { enabled: false, flatPercent: 0, ...(cur.tds || {}) },
+                insurance: { enabled: false, amount: 0, minGross: 21000, ...(cur.insurance || {}) },
             };
             const st = body.statutory;
             const bool = (v) => v === true || v === "true";
@@ -189,6 +190,11 @@ const updateSettings = async (req, res) => {
             if (st.tds) {
                 if (st.tds.enabled !== undefined) next.tds.enabled = bool(st.tds.enabled);
                 if (st.tds.flatPercent !== undefined) { const n = pct(st.tds.flatPercent); if (Number.isNaN(n)) return res.status(400).json({ message: "TDS percent must be 0–100" }); next.tds.flatPercent = n; }
+            }
+            if (st.insurance) {
+                if (st.insurance.enabled !== undefined) next.insurance.enabled = bool(st.insurance.enabled);
+                if (st.insurance.amount !== undefined) { const n = nonneg(st.insurance.amount); if (Number.isNaN(n)) return res.status(400).json({ message: "Insurance amount must be zero or more" }); next.insurance.amount = n; }
+                if (st.insurance.minGross !== undefined) { const n = nonneg(st.insurance.minGross); if (Number.isNaN(n)) return res.status(400).json({ message: "Insurance threshold must be zero or more" }); next.insurance.minGross = n; }
             }
             settings.set("statutory", next);
         }

@@ -129,6 +129,18 @@ const payrollSettingsSchema = new mongoose.Schema(
                 flatPercent: { type: Number, default: 0, min: 0, max: 100 },
                 _id: false,
             },
+            // Group / medical insurance — a flat monthly premium for staff NOT
+            // covered by ESI (i.e. earning above the ESI ceiling). Deliberately
+            // never charged on top of ESI, so a person pays one or the other,
+            // never both. Off by default, so enabling it is an explicit choice.
+            insurance: {
+                enabled: { type: Boolean, default: false },
+                amount: { type: Number, default: 0, min: 0 },
+                // Only applied when gross is at/above this (the ESI ceiling), so
+                // ESI-eligible staff keep ESI rather than this flat premium.
+                minGross: { type: Number, default: 21000, min: 0 },
+                _id: false,
+            },
             _id: false,
         },
 
