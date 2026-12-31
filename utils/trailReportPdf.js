@@ -58,6 +58,17 @@ const fmtDuration = (ms) => {
     return h ? `${h}h ${m}m` : `${m}m`;
 };
 
+// How this pickup's location was captured, in plain words.
+//   gps     — staff opened the guided field app (phone GPS), pickup-scoped
+//   weblink — a freelance driver opened a tokenized live web link (no app)
+//   link    — an agent pasted an external live-location URL (e.g. Google Maps)
+const TRACKING_LABELS = {
+    gps: "Staff phone (field app)",
+    weblink: "Driver live link",
+    link: "Shared live-location link",
+};
+const trackingLabel = (mode) => TRACKING_LABELS[mode] || "No live tracking used";
+
 // ---- Web Mercator (world pixels at a given zoom) -------------------------
 const lngToPx = (lng, z) => ((lng + 180) / 360) * TILE * 2 ** z;
 const latToPx = (lat, z) => {
@@ -338,11 +349,14 @@ const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, m
                 e(Meta, { label: "Duration", value: duration }),
                 e(Meta, { label: "First seen", value: first ? fmtTime(first.at) : "—" }),
                 e(Meta, { label: "Last seen", value: last ? fmtTime(last.at) : "—" }),
-                e(Meta, { label: "Mode", value: pickup.tracking && pickup.tracking.mode }),
+                e(Meta, { label: "Tracking", value: trackingLabel(pickup.tracking && pickup.tracking.mode) }),
             ),
 
             n === 0
-                ? e(Text, { style: styles.empty }, "No location points were recorded for this pickup.")
+                ? e(Text, { style: styles.empty },
+                    (pickup.tracking && pickup.tracking.mode)
+                        ? "No location points were recorded for this pickup."
+                        : "No live tracking was used for this pickup — there is no route to show.")
                 : e(View, null,
                     e(Text, { style: styles.sectionTitle }, "Route (start green · end red)"),
                     map
