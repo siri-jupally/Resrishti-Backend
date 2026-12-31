@@ -166,6 +166,11 @@ const employeeSchema = new mongoose.Schema(
 
     // Job fields (set by manager at creation, read-only for employee)
     jobRole: { type: String },
+    // Designation — the person's job TITLE (e.g. "Field Supervisor"). Distinct
+    // from jobRole/jobRoleId, which is an attendance-policy role. Free text,
+    // editable by the person's manager or an admin; every change is logged in
+    // models/DesignationHistory.js via utils/designationHistory.js.
+    designation: { type: String, trim: true },
     department: { type: String },
     joiningDate: { type: String },
 

@@ -201,6 +201,11 @@ router.patch('/employees/:id/profile', protect, updateEmployeeProfileByAdmin);
 router.get('/managers/:id/profile', protect, getManagerProfileByAdmin);
 router.patch('/managers/:id/profile', protect, updateManagerProfileByAdmin);
 
+// Designation (job-title) change history — admin can read any person's.
+const designationHistory = require('../controllers/designationController');
+router.get('/employees/:id/designation-history', protect, designationHistory.adminEmployeeHistory);
+router.get('/managers/:id/designation-history', protect, designationHistory.adminManagerHistory);
+
 // Task policy
 router.get('/task-policy', protect, getTaskPolicy);
 router.put('/task-policy', protect, updateTaskPolicy);

@@ -95,6 +95,9 @@ router.put("/profile", protectEmployee, profileUpload.fields([
   { name: "idProofDocument", maxCount: 1 },
 ]), updateEmployeeProfile);
 
+// An employee can see the history of changes to their own designation.
+router.get("/profile/designation-history", protectEmployee, require("../controllers/designationController").myEmployeeHistory);
+
 // Location tracking
 router.post("/location/batch", protectEmployee, employeeBatchLocations);
 

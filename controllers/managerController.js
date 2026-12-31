@@ -25,6 +25,7 @@ const Manager = require("../models/Manager");
 const Employee = require("../models/Employee");
 const Task = require("../models/Task");
 const { nextStaffNo } = require("../utils/staffCode");
+const { recordDesignationChange } = require("../utils/designationHistory");
 const jwt = require("jsonwebtoken");
 
 const { sendEmail } = require("../utils/emailService");
@@ -89,7 +90,7 @@ const loginManager = async (req, res) => {
 
 // POST /api/manager/employees - create employee under manager
 const createEmployee = async (req, res) => {
-  const { name, email, password, jobRole, department, joiningDate, canSupervise } = req.body;
+  const { name, email, password, jobRole, department, joiningDate, canSupervise, designation } = req.body;
   try {
     const exists = await Employee.findOne({ email });
     if (exists)
@@ -108,13 +109,21 @@ const createEmployee = async (req, res) => {
       isTestAccount: isTest,
       manager: req.manager._id,
       jobRole: jobRole || undefined,
+      designation: designation || undefined,
       department: department || undefined,
       joiningDate: joiningDate || undefined,
       canSupervise: canSupervise === true,
     });
+    if (employee.designation) {
+      await recordDesignationChange({
+        person: employee._id, personType: "Employee",
+        from: "", to: employee.designation,
+        actor: { userType: "Manager", userId: req.manager._id, name: req.manager.name || req.manager.email },
+      });
+    }
     res
       .status(201)
-      .json({ _id: employee._id, empNo: employee.empNo, email: employee.email, name: employee.name, jobRole: employee.jobRole, department: employee.department, joiningDate: employee.joiningDate, canSupervise: employee.canSupervise });
+      .json({ _id: employee._id, empNo: employee.empNo, email: employee.email, name: employee.name, jobRole: employee.jobRole, designation: employee.designation, department: employee.department, joiningDate: employee.joiningDate, canSupervise: employee.canSupervise });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -155,7 +164,7 @@ const deleteEmployee = async (req, res) => {
 
 // PATCH /api/manager/employees/:id
 const updateEmployee = async (req, res) => {
-  const { name, email, password, canSupervise, officeCheckinRequiresBiometric } = req.body;
+  const { name, email, password, canSupervise, officeCheckinRequiresBiometric, designation } = req.body;
   try {
     const employee = await Employee.findOne({
       _id: req.params.id,
@@ -166,6 +175,7 @@ const updateEmployee = async (req, res) => {
       return res.status(404).json({ message: "Employee not found or unauthorized" });
     }
 
+    const prevDesignation = employee.designation;
     if (name) employee.name = name;
     if (email) employee.email = email;
     if (password) {
@@ -178,9 +188,20 @@ const updateEmployee = async (req, res) => {
     if (typeof officeCheckinRequiresBiometric === "boolean") {
       employee.officeCheckinRequiresBiometric = officeCheckinRequiresBiometric;
     }
+    // Designation (job title) — a manager can set it for their own team member.
+    if (designation !== undefined) {
+      employee.designation = designation;
+    }
 
     await employee.save();
-    res.json({ _id: employee._id, email: employee.email, name: employee.name, canSupervise: employee.canSupervise, officeCheckinRequiresBiometric: employee.officeCheckinRequiresBiometric });
+    if (designation !== undefined) {
+      await recordDesignationChange({
+        person: employee._id, personType: "Employee",
+        from: prevDesignation, to: employee.designation,
+        actor: { userType: "Manager", userId: req.manager._id, name: req.manager.name || req.manager.email },
+      });
+    }
+    res.json({ _id: employee._id, email: employee.email, name: employee.name, designation: employee.designation, canSupervise: employee.canSupervise, officeCheckinRequiresBiometric: employee.officeCheckinRequiresBiometric });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

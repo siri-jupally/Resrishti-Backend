@@ -124,6 +124,12 @@ router.put("/profile", protectManager, profileUpload.fields([
 router.get("/employees/:id/profile", protectManager, getEmployeeProfileByManager);
 router.patch("/employees/:id/profile", protectManager, updateEmployeeProfileByManager);
 
+// Designation (job-title) change history: a manager can read their own team's,
+// and their own.
+const designationHistory = require("../controllers/designationController");
+router.get("/employees/:id/designation-history", protectManager, designationHistory.managerEmployeeHistory);
+router.get("/profile/designation-history", protectManager, designationHistory.myManagerHistory);
+
 // Location tracking
 router.post("/location/batch", protectManager, managerBatchLocations);
 router.get("/location/trail/:employeeId/:date", protectManager, getEmployeeTrail);

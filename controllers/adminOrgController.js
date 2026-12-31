@@ -1,6 +1,7 @@
 const Manager = require("../models/Manager");
 const Employee = require("../models/Employee");
 const { nextStaffNo } = require("../utils/staffCode");
+const { recordDesignationChange } = require("../utils/designationHistory");
 const Leave = require("../models/Leave");
 const ManagerLeave = require("../models/ManagerLeave");
 const Attendance = require("../models/Attendance");
@@ -22,7 +23,7 @@ const { lockBlocksRange } = require("../utils/attendanceLock");
 // POST /api/admin/managers
 const createManager = async (req, res) => {
     try {
-        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate } = req.body;
+        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate, designation } = req.body;
         if (!email || !password) {
             return res.status(400).json({ message: "Email and password are required" });
         }
@@ -40,6 +41,7 @@ const createManager = async (req, res) => {
         const manager = new Manager({
             name, email, password, empNo, isTestAccount: isTest,
             jobRole: jobRole || undefined,
+            designation: designation || undefined,
             department: department || undefined,
             joiningDate: joiningDate || undefined,
             canSupervise: canSupervise === true,
@@ -49,6 +51,13 @@ const createManager = async (req, res) => {
         const roleError = await applyJobRole(manager, "manager", jobRoleId);
         if (roleError) return res.status(400).json({ message: roleError });
         await manager.save();
+        if (manager.designation) {
+            await recordDesignationChange({
+                person: manager._id, personType: "Manager",
+                from: "", to: manager.designation,
+                actor: { userType: "Admin", userId: req.admin._id, name: req.admin.name || req.admin.email },
+            });
+        }
         res.status(201).json({
             _id: manager._id,
             empNo: manager.empNo,
@@ -56,6 +65,7 @@ const createManager = async (req, res) => {
             email: manager.email,
             role: manager.role,
             jobRole: manager.jobRole,
+            designation: manager.designation,
             department: manager.department,
             joiningDate: manager.joiningDate,
             canSupervise: manager.canSupervise,
@@ -103,11 +113,13 @@ const updateManager = async (req, res) => {
             return res.status(404).json({ message: "Manager not found" });
         }
 
-        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate } = req.body;
+        const { name, email, password, jobRole, jobRoleId, department, joiningDate, canSupervise, canCoordinate, designation } = req.body;
+        const prevDesignation = manager.designation;
         if (name !== undefined) manager.name = name;
         if (email !== undefined) manager.email = email;
         if (password) manager.password = password;
         if (jobRole !== undefined) manager.jobRole = jobRole;
+        if (designation !== undefined) manager.designation = designation;
         if (department !== undefined) manager.department = department;
         if (joiningDate !== undefined) manager.joiningDate = joiningDate;
         if (typeof canSupervise === "boolean") manager.canSupervise = canSupervise;
@@ -118,11 +130,19 @@ const updateManager = async (req, res) => {
         if (roleError) return res.status(400).json({ message: roleError });
 
         await manager.save();
+        if (designation !== undefined) {
+            await recordDesignationChange({
+                person: manager._id, personType: "Manager",
+                from: prevDesignation, to: manager.designation,
+                actor: { userType: "Admin", userId: req.admin._id, name: req.admin.name || req.admin.email },
+            });
+        }
         res.json({
             _id: manager._id,
             name: manager.name,
             email: manager.email,
             role: manager.role,
+            designation: manager.designation,
             canSupervise: manager.canSupervise,
             canCoordinate: manager.canCoordinate,
         });
@@ -408,10 +428,10 @@ const getOrgChart = async (req, res) => {
         const [admins, managers, employees] = await Promise.all([
             Admin.find().select("name email").lean(),
             Manager.find(active)
-                .select("name email jobRole department empNo profilePhoto canPreparePayroll canSupervise canCoordinate")
+                .select("name email jobRole designation department empNo profilePhoto canPreparePayroll canSupervise canCoordinate")
                 .sort({ name: 1 }).lean(),
             Employee.find(active)
-                .select("name email jobRole department empNo profilePhoto manager")
+                .select("name email jobRole designation department empNo profilePhoto manager")
                 .sort({ name: 1 }).lean(),
         ]);
 
@@ -438,7 +458,7 @@ const getOrgChart = async (req, res) => {
         };
         const slim = (p) => ({
             _id: p._id, name: p.name || p.email, email: p.email,
-            jobRole: p.jobRole || null, department: p.department || null, empNo: p.empNo ?? null,
+            jobRole: p.jobRole || null, designation: p.designation || null, department: p.department || null, empNo: p.empNo ?? null,
             profilePhoto: p.profilePhoto || null,
         });
 

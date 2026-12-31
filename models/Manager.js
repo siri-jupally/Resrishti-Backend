@@ -137,6 +137,10 @@ const managerSchema = new mongoose.Schema(
     // The app still works on an approved work-from-home / remote day. See
     // controllers/attendanceController.js / managerSelfAttendanceController.js.
     officeCheckinRequiresBiometric: { type: Boolean, default: false },
+    // Designation — the person's job TITLE (e.g. "Operations Head"). Distinct
+    // from jobRole/jobRoleId, which is an attendance-policy role. Free text,
+    // editable by an admin; every change is logged in models/DesignationHistory.js.
+    designation: { type: String, trim: true },
     department: { type: String },
     joiningDate: { type: String },
 

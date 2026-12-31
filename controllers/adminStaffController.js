@@ -26,7 +26,7 @@ const Manager = require("../models/Manager");
 const PayrollProfile = require("../models/PayrollProfile");
 
 const STAFF_FIELDS =
-    "name email phone jobRole department joiningDate profilePhoto bloodGroup " +
+    "name email phone jobRole designation department joiningDate profilePhoto bloodGroup " +
     "isFirstLogin isProfileComplete bank bankUpdatedAt empNo isTestAccount " +
     "archived archivedAt archivedByName " +
     "canSupervise canCoordinate canPreparePayroll officeCheckinRequiresBiometric createdAt";
@@ -86,6 +86,7 @@ const listStaff = async (req, res) => {
                 phone: person.phone || null,
                 role,
                 jobRole: person.jobRole || null,
+                designation: person.designation || null,
                 department: person.department || null,
                 joiningDate: person.joiningDate || null,
                 profilePhoto: person.profilePhoto || null,
@@ -148,7 +149,7 @@ const listStaff = async (req, res) => {
             if (missing === "profile" && r.isProfileComplete) return false;
             if (missing === "payroll" && r.onPayroll) return false;
             if (search) {
-                const hay = [r.name, r.email, r.jobRole, r.department, r.phone]
+                const hay = [r.name, r.email, r.jobRole, r.designation, r.department, r.phone]
                     .filter(Boolean)
                     .join(" ")
                     .toLowerCase();

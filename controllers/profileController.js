@@ -1,6 +1,7 @@
 const Employee = require("../models/Employee");
 const Manager = require("../models/Manager");
 const { applyBankChange, notifyBankChange } = require("../utils/bankAccount");
+const { recordDesignationChange } = require("../utils/designationHistory");
 const { uploadFile } = require("../utils/s3");
 const multer = require("multer");
 
@@ -225,11 +226,21 @@ const updateEmployeeProfileByManager = async (req, res) => {
         });
         if (!employee) return res.status(404).json({ message: "Employee not found" });
 
-        const { jobRole, department, joiningDate } = req.body;
+        const { jobRole, department, joiningDate, designation } = req.body;
+        const prevDesignation = employee.designation;
         if (jobRole !== undefined) employee.jobRole = jobRole;
         if (department !== undefined) employee.department = department;
         if (joiningDate !== undefined) employee.joiningDate = joiningDate;
+        if (designation !== undefined) employee.designation = designation;
         await employee.save();
+
+        if (designation !== undefined) {
+            await recordDesignationChange({
+                person: employee._id, personType: "Employee",
+                from: prevDesignation, to: employee.designation,
+                actor: { userType: "Manager", userId: req.manager._id, name: req.manager.name || req.manager.email },
+            });
+        }
 
         const updated = await Employee.findById(employee._id)
             .select("-password").populate("manager", "name email");
@@ -259,7 +270,8 @@ const updateEmployeeProfileByAdmin = async (req, res) => {
         const employee = await Employee.findById(req.params.id);
         if (!employee) return res.status(404).json({ message: "Employee not found" });
 
-        const allFields = [...PROFILE_FIELDS, "jobRole", "department", "joiningDate"];
+        const prevDesignation = employee.designation;
+        const allFields = [...PROFILE_FIELDS, "jobRole", "designation", "department", "joiningDate"];
         allFields.forEach((f) => {
             if (req.body[f] !== undefined) employee[f] = req.body[f];
         });
@@ -271,6 +283,14 @@ const updateEmployeeProfileByAdmin = async (req, res) => {
         employee.isProfileComplete = computeProfileComplete(employee);
         await employee.save();
         if (bankChanged) await notifyBankChange(employee);
+
+        if (req.body.designation !== undefined) {
+            await recordDesignationChange({
+                person: employee._id, personType: "Employee",
+                from: prevDesignation, to: employee.designation,
+                actor: { userType: "Admin", userId: req.admin._id, name: req.admin.name || req.admin.email },
+            });
+        }
 
         const updated = await Employee.findById(employee._id)
             .select("-password").populate("manager", "name email");
@@ -297,7 +317,8 @@ const updateManagerProfileByAdmin = async (req, res) => {
         const manager = await Manager.findById(req.params.id);
         if (!manager) return res.status(404).json({ message: "Manager not found" });
 
-        const allFields = [...PROFILE_FIELDS, "jobRole", "department", "joiningDate"];
+        const prevDesignation = manager.designation;
+        const allFields = [...PROFILE_FIELDS, "jobRole", "designation", "department", "joiningDate"];
         allFields.forEach((f) => {
             if (req.body[f] !== undefined) manager[f] = req.body[f];
         });
@@ -309,6 +330,14 @@ const updateManagerProfileByAdmin = async (req, res) => {
         manager.isProfileComplete = computeProfileComplete(manager);
         await manager.save();
         if (bankChanged) await notifyBankChange(manager);
+
+        if (req.body.designation !== undefined) {
+            await recordDesignationChange({
+                person: manager._id, personType: "Manager",
+                from: prevDesignation, to: manager.designation,
+                actor: { userType: "Admin", userId: req.admin._id, name: req.admin.name || req.admin.email },
+            });
+        }
 
         const updated = await Manager.findById(manager._id).select("-password");
         res.json(updated);
