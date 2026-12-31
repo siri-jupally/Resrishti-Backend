@@ -225,14 +225,23 @@ async function osrmRoute(pts) {
   null (caller then draws the raw straight-line trace). Keyless against the
   public OSRM server by default; set OSRM_URL to a self-hosted instance.
 */
-async function matchToRoads(points) {
+async function matchToRoads(points, { preferRoute = false } = {}) {
     const pts = cleanPts(points);
     if (pts.length < 2) return null;
-    const matched = await osrmMatch(pts);
-    if (matched) return { ...matched, method: "match" };
+    // Map-matching is for dense live traces. Photo stops are intentional
+    // waypoints (depot → client → facility), so route THROUGH them instead,
+    // which visits every stop rather than dropping far-apart ones.
+    if (!preferRoute) {
+        const matched = await osrmMatch(pts);
+        if (matched) return { ...matched, method: "match" };
+    }
     // Thin out jitter clusters before routing so the line doesn't loop.
     const routed = await osrmRoute(thinByGap(pts, 150));
     if (routed) return { ...routed, method: "route" };
+    if (preferRoute) {
+        const matched = await osrmMatch(pts);
+        if (matched) return { ...matched, method: "match" };
+    }
     return null;
 }
 
@@ -256,7 +265,7 @@ const styles = StyleSheet.create({
     row: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: LINE, paddingVertical: 3.5 },
     th: { fontSize: 8, fontFamily: "Helvetica-Bold", color: MUTED, textTransform: "uppercase" },
     cell: { fontSize: 8.5 },
-    cIdx: { width: "8%" }, cTime: { width: "34%" }, cLat: { width: "22%" }, cLng: { width: "22%" }, cAcc: { width: "14%" },
+    cIdx: { width: "8%" }, cTime: { width: "30%" }, cLat: { width: "21%" }, cLng: { width: "21%" }, cAcc: { width: "20%" },
     footer: { position: "absolute", bottom: 24, left: 40, right: 40, fontSize: 7.5, color: MUTED, textAlign: "center" },
     empty: { fontSize: 11, color: MUTED, marginTop: 20, textAlign: "center" },
 });
@@ -307,12 +316,16 @@ const Meta = ({ label, value }) =>
         e(Text, { style: styles.metaValue }, value || "—"),
     );
 
-const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, matchMethod }) => {
-    const attribution = matchMethod === "match"
-        ? "Map data © OpenStreetMap contributors · route snapped to roads (OSRM)"
+const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, matchMethod, source }) => {
+    const fromPhotos = source === "photos";
+    const showStage = points.some((p) => p.status);
+    const roadNote = matchMethod === "match"
+        ? " · route snapped to roads (OSRM)"
         : matchMethod === "route"
-            ? "Map data © OpenStreetMap contributors · route drawn along roads (OSRM)"
-            : "Map data © OpenStreetMap contributors";
+            ? " · route drawn along roads (OSRM)"
+            : "";
+    const attribution = "Map data © OpenStreetMap contributors" + roadNote
+        + (fromPhotos ? " · reconstructed from field photos" : "");
     const n = points.length;
     const first = n ? points[0] : null;
     const last = n ? points[n - 1] : null;
@@ -349,7 +362,7 @@ const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, m
                 e(Meta, { label: "Duration", value: duration }),
                 e(Meta, { label: "First seen", value: first ? fmtTime(first.at) : "—" }),
                 e(Meta, { label: "Last seen", value: last ? fmtTime(last.at) : "—" }),
-                e(Meta, { label: "Tracking", value: trackingLabel(pickup.tracking && pickup.tracking.mode) }),
+                e(Meta, { label: "Tracking", value: fromPhotos ? "Field photos (reconstructed)" : trackingLabel(pickup.tracking && pickup.tracking.mode) }),
             ),
 
             n === 0
@@ -371,7 +384,7 @@ const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, m
                         e(Text, { style: [styles.th, styles.cTime] }, "Time"),
                         e(Text, { style: [styles.th, styles.cLat] }, "Latitude"),
                         e(Text, { style: [styles.th, styles.cLng] }, "Longitude"),
-                        e(Text, { style: [styles.th, styles.cAcc] }, "± m"),
+                        e(Text, { style: [styles.th, styles.cAcc] }, showStage ? "Stage" : "± m"),
                     ),
                     ...points.map((p, i) =>
                         e(View, { style: styles.row, key: i, wrap: false },
@@ -379,7 +392,7 @@ const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, m
                             e(Text, { style: [styles.cell, styles.cTime] }, fmtTime(p.at)),
                             e(Text, { style: [styles.cell, styles.cLat] }, Number(p.lat).toFixed(6)),
                             e(Text, { style: [styles.cell, styles.cLng] }, Number(p.lng).toFixed(6)),
-                            e(Text, { style: [styles.cell, styles.cAcc] }, p.acc != null ? String(Math.round(p.acc)) : "—"),
+                            e(Text, { style: [styles.cell, styles.cAcc] }, showStage ? (p.status || "—") : (p.acc != null ? String(Math.round(p.acc)) : "—")),
                         )
                     ),
                 ),
@@ -404,7 +417,7 @@ const renderTrailReportPdf = async (pickup, points = [], options = {}) => {
     let matchMethod = null;
     if (points.length >= 2 && options.match !== false) {
         try {
-            const m = await matchToRoads(points);
+            const m = await matchToRoads(points, { preferRoute: options.source === "photos" });
             if (m && m.line.length >= 2) {
                 line = m.line;
                 matchMethod = m.method;
@@ -422,7 +435,8 @@ const renderTrailReportPdf = async (pickup, points = [], options = {}) => {
         try { map = await buildStaticMap(line); } catch { map = null; }
     }
     return renderToBuffer(e(TrailDocument, {
-        pickup, points, line, matchedDistanceM, matchMethod, company: options.company || "ReSrishti", map,
+        pickup, points, line, matchedDistanceM, matchMethod, source: options.source || "live",
+        company: options.company || "ReSrishti", map,
     }));
 };
 

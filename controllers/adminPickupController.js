@@ -1572,6 +1572,10 @@ const getLiveFleet = async (req, res) => {
 // GET /api/admin/pickups/:id/trail/export?format=csv|gpx|pdf
 // Download a pickup's recorded tracking trail (location / date / time / route).
 // Works for any mode that stored points (gps / weblink).
+// "v2-at-client" -> "At client". Humanises an evidence status for display.
+const humanizeStage = (s) =>
+    !s ? "" : String(s).replace(/^v2-/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
 const exportTrail = async (req, res) => {
     if (!canTriage(req)) return res.status(403).json({ message: "Not authorized" });
     const Pickup = require("../models/Pickup");
@@ -1582,14 +1586,25 @@ const exportTrail = async (req, res) => {
         const pickup = await Pickup.findById(req.params.id);
         if (!pickup) return res.status(404).json({ message: "Pickup not found" });
 
-        const points = (pickup.tracking && Array.isArray(pickup.tracking.trail) ? pickup.tracking.trail : [])
+        // Prefer the live-tracking trail. If there isn't one, reconstruct the
+        // route from the GPS saved on each field photo (one per status step) —
+        // pickup-scoped and present on almost every pickup.
+        let source = "live";
+        let points = (pickup.tracking && Array.isArray(pickup.tracking.trail) ? pickup.tracking.trail : [])
             .map((p) => ({ lat: p.lat, lng: p.lng, acc: p.acc, at: p.at }));
+        if (points.length === 0) {
+            source = "photos";
+            points = (Array.isArray(pickup.evidence) ? pickup.evidence : [])
+                .filter((e) => e.gps && Number.isFinite(e.gps.lat) && Number.isFinite(e.gps.lng))
+                .map((e) => ({ lat: e.gps.lat, lng: e.gps.lng, at: e.at, status: humanizeStage(e.status) }))
+                .sort((a, b) => new Date(a.at) - new Date(b.at));
+        }
         const format = String(req.query.format || "csv").toLowerCase();
         const base = `trail-${pickup.pickupID || pickup._id}`;
 
         if (format === "pdf") {
             const { renderTrailReportPdf } = require("../utils/trailReportPdf");
-            const buf = await renderTrailReportPdf(pickup.toObject ? pickup.toObject() : pickup, points);
+            const buf = await renderTrailReportPdf(pickup.toObject ? pickup.toObject() : pickup, points, { source });
             res.setHeader("Content-Type", "application/pdf");
             res.setHeader("Content-Disposition", `attachment; filename="${base}.pdf"`);
             return res.end(buf);
@@ -1616,9 +1631,9 @@ ${trkpts}
         }
 
         // default: CSV
-        const rows = [["index", "timestamp_iso", "latitude", "longitude", "accuracy_m"]];
+        const rows = [["index", "timestamp_iso", "latitude", "longitude", "accuracy_m", "stage"]];
         points.forEach((p, i) =>
-            rows.push([i + 1, new Date(p.at).toISOString(), p.lat, p.lng, p.acc != null ? Math.round(p.acc) : ""]));
+            rows.push([i + 1, new Date(p.at).toISOString(), p.lat, p.lng, p.acc != null ? Math.round(p.acc) : "", p.status || ""]));
         res.setHeader("Content-Type", "text/csv");
         res.setHeader("Content-Disposition", `attachment; filename="${base}.csv"`);
         return res.send(rows.map((r) => r.join(",")).join("\n"));
