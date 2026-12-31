@@ -136,6 +136,55 @@ async function buildStaticMap(points) {
     return { z, left, top, tiles, project };
 }
 
+// ---- Map-matching: snap the raw GPS trace onto roads -----------------------
+const OSRM_BASE = process.env.OSRM_URL || "https://router.project-osrm.org";
+
+// Keep at most `max` points (OSRM /match caps at 100), always keeping ends.
+const downsample = (pts, max) => {
+    if (pts.length <= max) return pts;
+    const step = (pts.length - 1) / (max - 1);
+    const out = [];
+    for (let i = 0; i < max; i++) out.push(pts[Math.round(i * step)]);
+    return out;
+};
+
+/*
+  Snap the raw GPS points onto the road network with OSRM map-matching so the
+  drawn route follows the roads instead of cutting straight between points.
+  Returns { line:[{lat,lng}], distanceM } or null on any failure (caller then
+  falls back to the raw trace). Keyless against the public OSRM server by
+  default; set OSRM_URL to a self-hosted instance for production reliability.
+*/
+async function matchToRoads(points) {
+    const pts = downsample(
+        points.filter((p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))),
+        100,
+    );
+    if (pts.length < 2) return null;
+    const coords = pts.map((p) => `${Number(p.lng)},${Number(p.lat)}`).join(";");
+    const radiuses = pts.map((p) => Math.min(Math.max(Math.round(Number(p.acc) || 25), 12), 50)).join(";");
+    const url = `${OSRM_BASE}/match/v1/driving/${coords}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
+    try {
+        const res = await fetch(url, { headers: { "User-Agent": OSM_UA }, signal: AbortSignal.timeout(8000) });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data.code !== "Ok" || !Array.isArray(data.matchings) || !data.matchings.length) return null;
+        const line = [];
+        let distanceM = 0;
+        for (const m of data.matchings) {
+            distanceM += Number(m.distance) || 0;
+            const coordsArr = m.geometry && m.geometry.coordinates;
+            if (Array.isArray(coordsArr)) {
+                for (const c of coordsArr) line.push({ lat: c[1], lng: c[0] });
+            }
+        }
+        if (line.length < 2) return null;
+        return { line, distanceM };
+    } catch {
+        return null;
+    }
+}
+
 const styles = StyleSheet.create({
     page: { paddingTop: 36, paddingBottom: 44, paddingHorizontal: 40, fontSize: 9.5, color: INK, fontFamily: "Helvetica" },
     header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", borderBottomWidth: 2, borderBottomColor: BRAND, paddingBottom: 8, marginBottom: 14 },
@@ -161,9 +210,9 @@ const styles = StyleSheet.create({
     empty: { fontSize: 11, color: MUTED, marginTop: 20, textAlign: "center" },
 });
 
-// Real street map: OSM tiles with the route + start/end markers drawn on top.
-const MapView = ({ points, map }) => {
-    const proj = points.map((p) => map.project(p.lat, p.lng));
+// Real street map: OSM tiles with the (road-matched) route + start/end markers.
+const MapView = ({ line, map }) => {
+    const proj = line.map((p) => map.project(p.lat, p.lng));
     const pts = proj.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
     const first = proj[0], last = proj[proj.length - 1];
     return e(View, { style: styles.mapCanvas },
@@ -175,8 +224,8 @@ const MapView = ({ points, map }) => {
             })
         ),
         e(Svg, { style: styles.mapOverlay, width: MAP_W, height: MAP_H, viewBox: `0 0 ${MAP_W} ${MAP_H}` },
-            points.length > 1 && e(Polyline, { points: pts, stroke: "#1340c4", strokeWidth: 3.2, fill: "none" }),
-            points.length > 1 && e(Polyline, { points: pts, stroke: "#5b8def", strokeWidth: 1.4, fill: "none" }),
+            line.length > 1 && e(Polyline, { points: pts, stroke: "#1340c4", strokeWidth: 3.2, fill: "none" }),
+            line.length > 1 && e(Polyline, { points: pts, stroke: "#5b8def", strokeWidth: 1.4, fill: "none" }),
             first && e(Circle, { cx: first.x, cy: first.y, r: 5.5, fill: "#0f7a3c", stroke: "#fff", strokeWidth: 1.6 }),
             last && e(Circle, { cx: last.x, cy: last.y, r: 5.5, fill: "#c93a3a", stroke: "#fff", strokeWidth: 1.6 }),
         ),
@@ -207,12 +256,18 @@ const Meta = ({ label, value }) =>
         e(Text, { style: styles.metaValue }, value || "—"),
     );
 
-const TrailDocument = ({ pickup, points, company, map }) => {
+const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM }) => {
     const n = points.length;
     const first = n ? points[0] : null;
     const last = n ? points[n - 1] : null;
-    let meters = 0;
-    for (let i = 1; i < n; i++) meters += distM(points[i - 1], points[i]);
+    const drawn = line && line.length ? line : points;
+    // Prefer the road-matched distance (follows the road) over the straight-line
+    // sum of the raw points, which underestimates.
+    let meters = matchedDistanceM;
+    if (meters == null) {
+        meters = 0;
+        for (let i = 1; i < n; i++) meters += distM(points[i - 1], points[i]);
+    }
     const km = (meters / 1000).toFixed(2);
     const duration = first && last ? fmtDuration(new Date(last.at) - new Date(first.at)) : "—";
 
@@ -247,10 +302,13 @@ const TrailDocument = ({ pickup, points, company, map }) => {
                     e(Text, { style: styles.sectionTitle }, "Route (start green · end red)"),
                     map
                         ? e(View, null,
-                            e(View, { style: styles.mapBox }, e(MapView, { points, map })),
-                            e(Text, { style: styles.attrib }, "Map data © OpenStreetMap contributors"),
+                            e(View, { style: styles.mapBox }, e(MapView, { line: drawn, map })),
+                            e(Text, { style: styles.attrib },
+                                matchedDistanceM != null
+                                    ? "Map data © OpenStreetMap contributors · route snapped to roads via OSRM"
+                                    : "Map data © OpenStreetMap contributors"),
                         )
-                        : e(View, { style: styles.sketchBox }, e(RouteSketch, { points })),
+                        : e(View, { style: styles.sketchBox }, e(RouteSketch, { points: drawn })),
                     e(Text, { style: styles.sectionTitle }, "Timeline"),
                     e(View, { style: styles.row },
                         e(Text, { style: [styles.th, styles.cIdx] }, "#"),
@@ -279,17 +337,29 @@ const TrailDocument = ({ pickup, points, company, map }) => {
 /**
  * @param {Object} pickup  Pickup doc/object (needs pickupID, client/site snapshots, vehicleNumber, driver, status, tracking.mode)
  * @param {Array}  points  [{ lat, lng, acc?, at }]
- * @param {Object} options { company?, map? } — map:false skips tile fetching (SVG sketch only)
+ * @param {Object} options { company?, map?, match? } — map:false skips tiles (SVG sketch), match:false skips road-matching
  * @returns {Promise<Buffer>}
  */
 const renderTrailReportPdf = async (pickup, points = [], options = {}) => {
+    // Snap the trace onto roads so the drawn route follows the road rather than
+    // cutting straight between points. Falls back to the raw trace on failure.
+    let line = points;
+    let matchedDistanceM = null;
+    if (points.length >= 2 && options.match !== false) {
+        try {
+            const m = await matchToRoads(points);
+            if (m && m.line.length >= 2) { line = m.line; matchedDistanceM = m.distanceM; }
+        } catch { /* keep the raw trace */ }
+    }
+
+    // Frame the map on whatever route we'll draw (matched or raw).
     let map = null;
-    if (points.length && options.map !== false) {
-        try { map = await buildStaticMap(points); } catch { map = null; }
+    if (line.length && options.map !== false) {
+        try { map = await buildStaticMap(line); } catch { map = null; }
     }
     return renderToBuffer(e(TrailDocument, {
-        pickup, points, company: options.company || "ReSrishti", map,
+        pickup, points, line, matchedDistanceM, company: options.company || "ReSrishti", map,
     }));
 };
 
-module.exports = { renderTrailReportPdf, distM, buildStaticMap };
+module.exports = { renderTrailReportPdf, distM, buildStaticMap, matchToRoads };
