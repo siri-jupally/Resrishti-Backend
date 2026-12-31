@@ -175,12 +175,26 @@ async function osrmMatch(pts) {
     } catch { return null; }
 }
 
+// Drop near-duplicate points (GPS jitter when the vehicle idles) so routing
+// doesn't loop back on itself visiting each clustered ping. Always keeps ends.
+const thinByGap = (pts, minGapM) => {
+    if (pts.length <= 2) return pts;
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+        if (distM(out[out.length - 1], pts[i]) >= minGapM) out.push(pts[i]);
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+};
+
 // OSRM routing (/route) THROUGH the waypoints in order — best for SPARSE
 // traces (points far apart, like a web-link ping every couple of minutes).
 // Draws the road route between consecutive points. Returns { line, distanceM }.
+// `continue_straight=true` forbids U-turns at waypoints, which otherwise make
+// the line double back on itself near clustered/noisy pings.
 async function osrmRoute(pts) {
     const coords = pts.map((p) => `${Number(p.lng)},${Number(p.lat)}`).join(";");
-    const url = `${OSRM_BASE}/route/v1/driving/${coords}?overview=full&geometries=geojson&continue_straight=false`;
+    const url = `${OSRM_BASE}/route/v1/driving/${coords}?overview=full&geometries=geojson&continue_straight=true`;
     try {
         const res = await fetch(url, { headers: { "User-Agent": OSM_UA }, signal: AbortSignal.timeout(8000) });
         if (!res.ok) return null;
@@ -205,7 +219,8 @@ async function matchToRoads(points) {
     if (pts.length < 2) return null;
     const matched = await osrmMatch(pts);
     if (matched) return { ...matched, method: "match" };
-    const routed = await osrmRoute(pts);
+    // Thin out jitter clusters before routing so the line doesn't loop.
+    const routed = await osrmRoute(thinByGap(pts, 150));
     if (routed) return { ...routed, method: "route" };
     return null;
 }
