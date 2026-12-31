@@ -148,21 +148,17 @@ const downsample = (pts, max) => {
     return out;
 };
 
-/*
-  Snap the raw GPS points onto the road network with OSRM map-matching so the
-  drawn route follows the roads instead of cutting straight between points.
-  Returns { line:[{lat,lng}], distanceM } or null on any failure (caller then
-  falls back to the raw trace). Keyless against the public OSRM server by
-  default; set OSRM_URL to a self-hosted instance for production reliability.
-*/
-async function matchToRoads(points) {
-    const pts = downsample(
-        points.filter((p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))),
-        100,
-    );
-    if (pts.length < 2) return null;
+const cleanPts = (points) =>
+    downsample(points.filter((p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))), 100);
+const geoToLine = (coordsArr) =>
+    Array.isArray(coordsArr) ? coordsArr.map((c) => ({ lat: c[1], lng: c[0] })) : [];
+
+// OSRM map-matching (/match) — best for DENSE traces (points a few seconds
+// apart). Snaps the GPS trace to the exact roads driven. Returns
+// { line, distanceM } or null (e.g. NoMatch when points are too far apart).
+async function osrmMatch(pts) {
     const coords = pts.map((p) => `${Number(p.lng)},${Number(p.lat)}`).join(";");
-    const radiuses = pts.map((p) => Math.min(Math.max(Math.round(Number(p.acc) || 25), 12), 50)).join(";");
+    const radiuses = pts.map((p) => Math.min(Math.max(Math.round(Number(p.acc) || 25), 20), 50)).join(";");
     const url = `${OSRM_BASE}/match/v1/driving/${coords}?geometries=geojson&overview=full&tidy=true&radiuses=${radiuses}`;
     try {
         const res = await fetch(url, { headers: { "User-Agent": OSM_UA }, signal: AbortSignal.timeout(8000) });
@@ -173,16 +169,45 @@ async function matchToRoads(points) {
         let distanceM = 0;
         for (const m of data.matchings) {
             distanceM += Number(m.distance) || 0;
-            const coordsArr = m.geometry && m.geometry.coordinates;
-            if (Array.isArray(coordsArr)) {
-                for (const c of coordsArr) line.push({ lat: c[1], lng: c[0] });
-            }
+            line.push(...geoToLine(m.geometry && m.geometry.coordinates));
         }
-        if (line.length < 2) return null;
-        return { line, distanceM };
-    } catch {
-        return null;
-    }
+        return line.length >= 2 ? { line, distanceM } : null;
+    } catch { return null; }
+}
+
+// OSRM routing (/route) THROUGH the waypoints in order — best for SPARSE
+// traces (points far apart, like a web-link ping every couple of minutes).
+// Draws the road route between consecutive points. Returns { line, distanceM }.
+async function osrmRoute(pts) {
+    const coords = pts.map((p) => `${Number(p.lng)},${Number(p.lat)}`).join(";");
+    const url = `${OSRM_BASE}/route/v1/driving/${coords}?overview=full&geometries=geojson&continue_straight=false`;
+    try {
+        const res = await fetch(url, { headers: { "User-Agent": OSM_UA }, signal: AbortSignal.timeout(8000) });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data.code !== "Ok" || !Array.isArray(data.routes) || !data.routes.length) return null;
+        const route = data.routes[0];
+        const line = geoToLine(route.geometry && route.geometry.coordinates);
+        return line.length >= 2 ? { line, distanceM: Number(route.distance) || 0 } : null;
+    } catch { return null; }
+}
+
+/*
+  Make the drawn route follow roads instead of cutting straight between points.
+  Tries map-matching first (accurate on dense traces); if that fails — which it
+  does on sparse traces, the common case here — falls back to routing through
+  the waypoints along roads. Returns { line:[{lat,lng}], distanceM, method } or
+  null (caller then draws the raw straight-line trace). Keyless against the
+  public OSRM server by default; set OSRM_URL to a self-hosted instance.
+*/
+async function matchToRoads(points) {
+    const pts = cleanPts(points);
+    if (pts.length < 2) return null;
+    const matched = await osrmMatch(pts);
+    if (matched) return { ...matched, method: "match" };
+    const routed = await osrmRoute(pts);
+    if (routed) return { ...routed, method: "route" };
+    return null;
 }
 
 const styles = StyleSheet.create({
@@ -256,7 +281,12 @@ const Meta = ({ label, value }) =>
         e(Text, { style: styles.metaValue }, value || "—"),
     );
 
-const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM }) => {
+const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM, matchMethod }) => {
+    const attribution = matchMethod === "match"
+        ? "Map data © OpenStreetMap contributors · route snapped to roads (OSRM)"
+        : matchMethod === "route"
+            ? "Map data © OpenStreetMap contributors · route drawn along roads (OSRM)"
+            : "Map data © OpenStreetMap contributors";
     const n = points.length;
     const first = n ? points[0] : null;
     const last = n ? points[n - 1] : null;
@@ -303,10 +333,7 @@ const TrailDocument = ({ pickup, points, line, company, map, matchedDistanceM })
                     map
                         ? e(View, null,
                             e(View, { style: styles.mapBox }, e(MapView, { line: drawn, map })),
-                            e(Text, { style: styles.attrib },
-                                matchedDistanceM != null
-                                    ? "Map data © OpenStreetMap contributors · route snapped to roads via OSRM"
-                                    : "Map data © OpenStreetMap contributors"),
+                            e(Text, { style: styles.attrib }, attribution),
                         )
                         : e(View, { style: styles.sketchBox }, e(RouteSketch, { points: drawn })),
                     e(Text, { style: styles.sectionTitle }, "Timeline"),
@@ -345,20 +372,28 @@ const renderTrailReportPdf = async (pickup, points = [], options = {}) => {
     // cutting straight between points. Falls back to the raw trace on failure.
     let line = points;
     let matchedDistanceM = null;
+    let matchMethod = null;
     if (points.length >= 2 && options.match !== false) {
         try {
             const m = await matchToRoads(points);
-            if (m && m.line.length >= 2) { line = m.line; matchedDistanceM = m.distanceM; }
+            if (m && m.line.length >= 2) {
+                line = m.line;
+                matchMethod = m.method;
+                // Trust the road distance only for map-matching (follows the
+                // actual path). Routing through sparse waypoints can detour and
+                // inflate it, so there we keep the straight-line estimate.
+                matchedDistanceM = m.method === "match" ? m.distanceM : null;
+            }
         } catch { /* keep the raw trace */ }
     }
 
-    // Frame the map on whatever route we'll draw (matched or raw).
+    // Frame the map on whatever route we'll draw (road-following or raw).
     let map = null;
     if (line.length && options.map !== false) {
         try { map = await buildStaticMap(line); } catch { map = null; }
     }
     return renderToBuffer(e(TrailDocument, {
-        pickup, points, line, matchedDistanceM, company: options.company || "ReSrishti", map,
+        pickup, points, line, matchedDistanceM, matchMethod, company: options.company || "ReSrishti", map,
     }));
 };
 
