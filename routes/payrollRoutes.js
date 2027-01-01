@@ -98,12 +98,16 @@ router.post("/runs/:month/calculate", protectAccountant, runs.calculateRun);
 router.post("/runs/:month/lines/:lineId/adjust", protectAccountant, runs.adjustLine);
 // Draft -> pending-approval. The preparer submits their own work.
 router.post("/runs/:month/submit", protectAccountant, runs.submitRun);
-// Admin only, both ways. Approval is the control the whole lifecycle exists for.
-router.post("/runs/:month/approve", protectApprover, runs.approveRun);
-router.post("/runs/:month/reject", protectApprover, runs.rejectRun);
+// Approve/reject and close/reopen are open to the accountant as well as the
+// admin (client request: the accountant works the whole run from step 2). The
+// maker-checker control still lives in approveRun — under approvalDepth
+// "makerChecker" a person cannot approve a run they prepared; set "single" in
+// settings to let one person run it end to end.
+router.post("/runs/:month/approve", protectPreparer, runs.approveRun);
+router.post("/runs/:month/reject", protectPreparer, runs.rejectRun);
 // Paid -> closed, and the authorised way back into a settled month.
-router.post("/runs/:month/close", protectApprover, runs.closeRun);
-router.post("/runs/:month/reopen", protectApprover, runs.reopenRun);
+router.post("/runs/:month/close", protectPreparer, runs.closeRun);
+router.post("/runs/:month/reopen", protectPreparer, runs.reopenRun);
 
 // ---- disbursement ----------------------------------------------------
 // Admin approves; the accountant may then get the money out and record what
@@ -114,10 +118,10 @@ router.get("/runs/:month/payments", protectPayroll, payments.listPayments);
 router.post("/runs/:month/payments", protectPreparer, payments.recordPayments);
 
 // ---- payslips -------------------------------------------------------------
-// Released from a locked run only, by an admin. Re-running is safe: anybody
-// who already has one is skipped.
+// Released from a locked run only, by the accountant or an admin. Re-running is
+// safe: anybody who already has one is skipped.
 router.get("/runs/:month/payslips", protectPayroll, payslips.listRunPayslips);
-router.post("/runs/:month/payslips/release", protectApprover, payslips.releasePayslips);
+router.post("/runs/:month/payslips/release", protectPreparer, payslips.releasePayslips);
 
 // ---- register, reporting and audit ----------------------------------------
 // Read-only, so the accountant and an admin both see them.
